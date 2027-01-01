@@ -9,15 +9,15 @@
 # and in discord-sdk: include\, aar\ (the unpacked discord_partner_sdk.aar), see README.md.
 param(
     [string]$Tools = "$HOME\FuSheng-tools",
-    [int]$VersionCode = 7,
-    [string]$VersionName = '1.3.0',
+    [int]$VersionCode = 8,
+    [string]$VersionName = '1.3.1',
     [string[]]$Abis = @('arm64-v8a')
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 $Pkg = 'tw.colin.shengjing'     # never change: it is what lets a new version install over the old one
-$ApkName = 'FuSheng'
+$ApkName = 'Florics'
 $MinSdk = 26
 $TargetSdk = 35
 $KeyStore = 'keystore\debug.jks'

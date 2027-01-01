@@ -197,7 +197,7 @@ public class WidgetTest {
     @Test
     public void emptyUntilSomethingWasPlayed() throws Exception {
         place();
-        assertEquals("浮聲", title());
+        assertEquals("Florics", title());
         assertEquals("點一下選歌來聽", ((TextView) shown().findViewById(R.id.wg_artist)).getText().toString());
         assertEquals("播放", button());
     }
@@ -271,7 +271,7 @@ public class WidgetTest {
         place();
         tap(PlayerService.ACT_TOGGLE);
         Rig.idle();
-        assertTrue(ShadowToast.getTextOfLatestToast().contains("請先打開浮聲"));
+        assertTrue(ShadowToast.getTextOfLatestToast().contains("請先打開 Florics"));
         assertTrue(shadowOf(svc).isStoppedBySelf());
         assertTrue(shadowOf(svc).isForegroundStopped());
         assertEquals("播放", button());

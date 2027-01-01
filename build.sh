@@ -8,9 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PKG=tw.colin.shengjing          # never change: it is what lets a new version install over the old one
-APK_NAME=${APK_NAME:-FuSheng}      # file name only; the name people see is app_name in res/values/strings.xml
-VERSION_CODE=${VERSION_CODE:-7}
-VERSION_NAME=${VERSION_NAME:-1.3.0}
+APK_NAME=${APK_NAME:-Florics}      # file name only; the name people see is app_name in res/values/strings.xml
+VERSION_CODE=${VERSION_CODE:-8}
+VERSION_NAME=${VERSION_NAME:-1.3.1}
 MIN_SDK=26
 TARGET_SDK=35
 

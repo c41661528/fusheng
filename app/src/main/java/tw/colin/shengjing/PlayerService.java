@@ -208,7 +208,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         waiting = null;
         if (a == null) return;
         if (current == null && library.isEmpty()) {
-            Toast.makeText(this, Library.canRead(this) ? "手機裡沒有找到音樂檔" : "請先打開" + getString(R.string.app_name) + "，允許讀取音樂",
+            Toast.makeText(this, Library.canRead(this) ? "手機裡沒有找到音樂檔" : "請先打開 " + getString(R.string.app_name) + "，允許讀取音樂",
                     Toast.LENGTH_LONG).show();
             stopForegroundCompat(true);
             nm.cancel(NOTIF_ID);

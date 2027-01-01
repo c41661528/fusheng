@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App 名稱只寫在這裡：桌面圖示、通知、關於都讀這一行 -->
-    <string name="app_name">浮聲</string>
+    <string name="app_name">Florics</string>
     <!-- 桌面小工具在挑選清單裡的名字和說明 -->
     <string name="widget_name">正在播放</string>
     <string name="widget_about">封面、歌名和播放控制，底色跟著封面走</string>
     <string name="widget_empty">點一下選歌來聽</string>
-    <!-- Discord Developer Portal 上「浮聲」的 Application ID（不是密碼，可以公開）；0 = 不使用 -->
+    <!-- Discord Developer Portal 上「Florics」的 Application ID（不是密碼，可以公開）；0 = 不使用 -->
     <string name="discord_app_id" translatable="false">1588216856454369282</string>
 </resources>

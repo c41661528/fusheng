@@ -1,8 +1,8 @@
-# 浮聲（Android）
+# Florics（Android）
 
-本機音樂播放器，原名「聲境 · 手機版」，1.1.0 起改名。三頁左右滑：**音樂庫**、**播放**、**分析**。深色風格，主題色和分析圖表色可以自己選。
+本機音樂播放器，原名「聲境 · 手機版」，1.1.0 起叫「浮聲」，1.3.1 起改名 Florics。三頁左右滑：**音樂庫**、**播放**、**分析**。深色風格，主題色和分析圖表色可以自己選。
 
-**要再改名：** 使用者看得到的名字只寫在 `app/src/main/res/values/strings.xml` 的 `app_name`；APK 檔名是 `build.sh` 開頭的 `APK_NAME`。套件名稱 `tw.colin.shengjing` 和 `keystore/debug.jks` 不能動，不然就不能覆蓋安裝，設定也不會留著。
+**要再改名：** 使用者看得到的名字只寫在 `app/src/main/res/values/strings.xml` 的 `app_name`；APK 檔名是 `build.ps1` 開頭的 `$ApkName` 和 `build.sh` 開頭的 `APK_NAME`。Discord 狀態的名字也讀 `app_name`；圖片代號 `fusheng` 要和 Developer Portal 上的一致，不用跟著改。套件名稱 `tw.colin.shengjing` 和 `keystore/debug.jks` 不能動，不然就不能覆蓋安裝，設定也不會留著。
 
 ## 功能
 
