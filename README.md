@@ -15,6 +15,16 @@
 - **分析 · 頻譜**：採樣率（檔案＝直接讀檔頭：FLAC STREAMINFO、WAV/RF64、AIFF、MP3、Ogg Opus/Vorbis，M4A 交給系統解析；裝置＝系統輸出採樣率、播放器送出的格式、輸出裝置，會說明有沒有被重新取樣）、即時頻譜（0 – 奈奎斯特頻率、-100 ~ 0 dB）、時間頻譜圖（最近約 30 秒）。
 - **分析 · 聲場**：播放中直接拿正在播的左右聲道 PCM 算（不是 Android 的 Visualizer）。極座標相位分布（上＝同相、左右＝單邊、下＝反相）、相關度表、左右相關度、側向能量占比、左右能量平衡、L/R dBFS、相關度隨時間（600 格，點或左右拖跳轉、跳到最低相關處、平均／最低／負相關占比）。「整首抽樣」在背景把整首每格各解碼一小段來算，不影響播放。
 
+## Windows 版
+
+在 [Releases](https://github.com/c41661528/fusheng/releases/tag/windows-v1.0.0) 下載 `Florics-Windows-1.0.0.zip`，解壓縮後執行 `Florics.exe`，不用安裝別的東西（Windows 10／11，64 位元）。第一次打開先選放音樂的資料夾；Florics 只會讀取，不會更動裡面的檔案。
+
+- 三欄：左邊音樂庫（專輯、資料夾、歌曲、佇列、搜尋），中間封面、播放控制和分析，右邊同步歌詞。左右兩欄可以收起來，也可以拖邊界調寬度。
+- 歌詞引擎、分析、檔頭解析、檔名排序、找封面和上傳封面直接用 `app/` 裡同一份原始碼，所以結果和手機版一樣。`windows/src` 只有介面和 Windows 的部分：FFmpeg 解碼、WASAPI 輸出（32 bit 浮點、檔案原本的採樣率）、媒體鍵、Discord。
+- 設定、歌詞快取和封面縮圖在 `%APPDATA%\Florics`。Discord webhook 連結用 Windows 帳號加密後存在那裡。
+- 電腦版 Discord 不收 `mp:attachments/…`，也會把自家圖片網址的簽章切掉，所以這裡改寫成 `https://cdn.discordapp.com:443/…`。
+- 編譯：`windows/build.ps1`（PowerShell 7、JDK 17）。它會下載 FFmpeg（LGPL 版）、JNA 和 android-json 並核對 SHA-256，跑測試，再用 jpackage 包成 zip。第三方授權在 `windows/licenses`。
+
 ## 權限
 
 - 讀取音樂（必要）、通知（播放控制列）、網路（抓歌詞）。
