@@ -1,2 +1,6 @@
 # The signing key stays out of the repo
 keystore/*.jks
+
+# Discord's terms do not allow passing the SDK on by itself; build output is not source
+discord-sdk/
+build/

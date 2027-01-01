@@ -553,6 +553,15 @@ public final class MainActivity extends Activity implements PlayerService.UiList
                 ColorSettingsDialog.show(MainActivity.this);
             }
         });
+        if (DiscordPresence.available()) s.toggle(R.drawable.ic_globe, "在 Discord 顯示正在聽的歌",
+                DiscordPresence.error() == null ? "手機要裝 Discord 並登入；封面會用歌名和歌手向 iTunes 查" : "Discord 沒有回應，請確認已登入",
+                prefs.getBoolean(Settings.DISCORD, true), new Sheet.OnToggle() {
+            @Override
+            public void onToggle(boolean on) {
+                prefs.edit().putBoolean(Settings.DISCORD, on).apply();
+                if (svc != null) svc.pushDiscord();
+            }
+        });
         s.show();
     }
 

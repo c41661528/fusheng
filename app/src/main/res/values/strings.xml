@@ -6,4 +6,6 @@
     <string name="widget_name">正在播放</string>
     <string name="widget_about">封面、歌名和播放控制，底色跟著封面走</string>
     <string name="widget_empty">點一下選歌來聽</string>
+    <!-- Discord Developer Portal 上「浮聲」的 Application ID（不是密碼，可以公開）；0 = 不使用 -->
+    <string name="discord_app_id" translatable="false">1588216856454369282</string>
 </resources>

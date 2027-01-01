@@ -242,6 +242,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         saveState();
         wantPlaying = false;
         pushWidget();
+        DiscordPresence.nothing();
         main.removeCallbacksAndMessages(null);
         if (whole != null) whole.cancel();
         analyzer.shutdown();
@@ -537,6 +538,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     public void onFormat(AudioEngine.Format f) {
         format = f;
         errorsInRow = 0;
+        pushDiscord();                           // some songs' length is only known from here on
         firePlayer();
     }
 
@@ -936,10 +938,18 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         PlayerWidget.push(this, st != null ? st : WidgetState.load(this), wantPlaying);
     }
 
+    /** Brings Discord up to date; nothing is sent when it already shows this. Paused shows nothing, like Spotify. */
+    void pushDiscord() {
+        if (current != null && wantPlaying && prefs.getBoolean(Settings.DISCORD, true))
+            DiscordPresence.playing(this, current, position(), duration());
+        else DiscordPresence.nothing();
+    }
+
     private void updateSession() {
         Song s = current;
         if (s == null) return;
         pushWidget();
+        pushDiscord();
         MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)

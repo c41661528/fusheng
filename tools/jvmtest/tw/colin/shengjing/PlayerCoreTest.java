@@ -5,6 +5,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.Charset;
 
+import tw.colin.floatlyrics.core.SongMatcher;
+import tw.colin.floatlyrics.core.TrackInfo;
 import tw.colin.shengjing.analysis.CorrTimeline;
 import tw.colin.shengjing.analysis.Spectrum;
 import tw.colin.shengjing.analysis.StereoMath;
@@ -50,8 +52,96 @@ public final class PlayerCoreTest {
         tags();
         names();
         widgetColors();
+        presence();
+        covers();
         System.out.println("passed " + passed + ", failed " + failed);
         if (failed > 0) System.exit(1);
+    }
+
+    static void presence() {
+        eq(null, PresenceInfo.fit(null), "no text");
+        eq(null, PresenceInfo.fit("  "), "only spaces");
+        eq("夜に駆ける", PresenceInfo.fit(" 夜に駆ける "), "trimmed");
+        eq(2, PresenceInfo.fit("花").length(), "one character is made two");
+        StringBuilder sb = new StringBuilder();
+        while (sb.length() < 126) sb.append('あ');
+        eq(sb + "いう", PresenceInfo.fit(sb + "いう"), "128 characters fit");
+        eq(sb + "い…", PresenceInfo.fit(sb + "いうえ"), "129 are cut to 128");
+        eq(sb + "…", PresenceInfo.fit(sb + "\uD83C\uDFB5\uD83C\uDFB5"), "an emoji is not cut in half");
+        PresenceInfo a = PresenceInfo.of("歌", "人", "", 30000, 200000, 1000000);
+        eq(970000L, a.start, "start");
+        eq(1170000L, a.end, "end");
+        eq(null, a.album, "no album");
+        eq(0L, PresenceInfo.of("歌", "人", "", 0, 0, 1000000).end, "unknown length has no end");
+        check(a.same(PresenceInfo.of("歌", "人", "", 40300, 200000, 1010000)), "playing on is not news");
+        check(!a.same(PresenceInfo.of("歌", "人", "", 60000, 200000, 1010000)), "a seek is");
+        check(!a.same(PresenceInfo.of("歌二", "人", "", 30000, 200000, 1000000)), "another song is");
+        check(!a.same(null), "after a pause");
+    }
+
+    /** One row of an iTunes answer. */
+    private static String hit(int id, String title, String artist, String album, long ms, String art) {
+        return "{\"wrapperType\":\"track\",\"kind\":\"song\",\"trackId\":" + id + ",\"trackName\":\"" + title + "\",\"artistName\":\"" + artist
+                + "\",\"collectionName\":\"" + album + "\",\"trackTimeMillis\":" + ms
+                + ",\"artworkUrl100\":\"https://img.test/" + art + "/100x100bb.jpg\"}";
+    }
+
+    /** Answers by shop; remembers what was asked. */
+    private static final class Shops implements CoverFinder.Fetcher {
+        final java.util.Map<String, String> rows = new java.util.HashMap<String, String>();
+        final java.util.List<String> asked = new java.util.ArrayList<String>();
+        boolean offline;
+
+        @Override
+        public String get(String url) throws java.io.IOException {
+            asked.add(url);
+            if (offline) throw new java.io.IOException("offline");
+            for (String c : rows.keySet()) if (url.contains("country=" + c + "&")) return "{\"results\":[" + rows.get(c) + "]}";
+            return "{\"resultCount\":0,\"results\":[]}";
+        }
+    }
+
+    private static TrackInfo track(String title, String artist, String album, long ms) {
+        return new TrackInfo(title, artist, album, ms, "");
+    }
+
+    static void covers() throws Exception {
+        Shops shops = new Shops();
+        CoverFinder f = new CoverFinder(new SongMatcher(null), shops);
+        shops.rows.put("jp", hit(1, "テストの歌", "ある歌手", "ベスト盤", 200000, "best") + ","
+                + hit(2, "テストの歌", "ある歌手", "春のテスト - EP", 200500, "ep"));
+        eq("https://img.test/ep/512x512bb.jpg", f.find(track("テストの歌", "ある歌手", "春のテスト", 200000)), "the cover of the same album");
+        eq("https://img.test/ep/512x512bb.jpg", f.find(track("テストの歌", "ある歌手", "春のテスト - EP", 200000)), "album named with its kind");
+        eq("https://img.test/best/512x512bb.jpg", f.find(track("テストの歌", "ある歌手", "", 200000)), "no album: the best match");
+        eq(3, shops.asked.size(), "a good first answer is enough");
+        check(shops.asked.get(0).contains("country=jp"), "kana: the Japanese shop first");
+
+        eq(null, f.find(track("テストの歌", "べつの人", "春のテスト", 200000)), "another artist's song of that name");
+        eq(null, f.find(track("テストの歌", "ある歌手", "春のテスト", 260000)), "a very different length");
+        shops.asked.clear();
+        eq(null, f.find(track("テストの歌.flac", "", "", 200000)), "no artist");
+        eq(0, shops.asked.size(), "no artist: nothing is asked");
+
+        shops.rows.clear();
+        shops.rows.put("jp", hit(3, "測試歌", "某歌手", "某專輯", 180000, "tw"));
+        eq("https://img.test/tw/512x512bb.jpg", f.find(track("測試歌", "某歌手", "某專輯", 180000)), "found in the second shop");
+        check(shops.asked.get(0).contains("country=tw") && shops.asked.get(1).contains("country=jp"), "no kana: the Taiwanese shop first");
+
+        shops.rows.clear();
+        shops.rows.put("jp", hit(4, "Test Song", "Test Band", "Test", 180000, new String(new char[300]).replace('\0', 'x')));
+        eq(null, f.find(track("Test Song", "Test Band", "Test", 180000)), "an address too long for Discord");
+        shops.offline = true;
+        boolean threw = false;
+        try {
+            f.find(track("Test Song", "Test Band", "Test", 180000));
+        } catch (java.io.IOException e) {
+            threw = true;
+        }
+        check(threw, "offline is not the same as no cover");
+
+        String k = PresenceInfo.of("歌", "人", "甲", 0, 0, 0).coverKey();
+        eq(k, PresenceInfo.of("歌", "人", "甲", 5000, 200000, 9).coverKey(), "one cover wherever the song is");
+        check(!k.equals(PresenceInfo.of("歌", "人", "乙", 0, 0, 0).coverKey()), "another album, another cover");
     }
 
     static void names() {
