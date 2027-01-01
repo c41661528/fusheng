@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -562,6 +563,12 @@ public final class MainActivity extends Activity implements PlayerService.UiList
                 if (svc != null) svc.pushDiscord();
             }
         });
+        if (DiscordPresence.available()) s.item(R.drawable.ic_album, "Discord 用檔案裡的封面", CoverChannel.status(this), new Runnable() {
+            @Override
+            public void run() {
+                coverChannelDialog();
+            }
+        });
         s.show();
     }
 
@@ -648,6 +655,51 @@ public final class MainActivity extends Activity implements PlayerService.UiList
                 })
                 .setNegativeButton("取消", null)
                 .show());
+    }
+
+    /** Sets, changes or removes the link to the user's own channel. The link itself is never shown again. */
+    private void coverChannelDialog() {
+        final boolean has = CoverChannel.link(this) != null;
+        final EditText et = new EditText(this);
+        et.setHint(has ? "貼上新的連結來更換" : "https://discord.com/api/webhooks/…");
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        et.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        et.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        et.setSaveEnabled(false);
+        Dialogs.tint(et);
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(et);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Discord 用檔案裡的封面")
+                .setMessage("在自己 Discord 伺服器的私人頻道建立 webhook（頻道設定 → 整合），把連結貼在這裡。播歌時，檔案裡的封面會上傳到那個頻道，"
+                        + "再顯示在你的 Discord 狀態上。\n\n連結不要給別人：有連結的人都能在那個頻道發文。它只存在這支手機的 App 裡，不會跟著備份。")
+                .setView(f)
+                .setPositiveButton("儲存", null)
+                .setNegativeButton("取消", null);
+        if (has) b.setNeutralButton("移除", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface d, int w) {
+                CoverChannel.setLink(MainActivity.this, null);
+                DiscordPresence.coversChanged();
+                toast("已移除連結，不會再上傳封面");
+            }
+        });
+        final AlertDialog d = Dialogs.tint(b.show());
+        d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {     // stays open if it is wrong
+            @Override
+            public void onClick(View v) {
+                String link = CoverUpload.link(et.getText().toString());
+                if (link == null) {
+                    et.setError("這不是 Discord 的 webhook 連結");
+                    return;
+                }
+                if (!link.equals(CoverChannel.link(MainActivity.this))) CoverChannel.setLink(MainActivity.this, link);
+                DiscordPresence.coversChanged();
+                d.dismiss();
+                toast("已儲存，下次更新狀態時會上傳封面");
+            }
+        });
     }
 
     void showSearchDialog() {

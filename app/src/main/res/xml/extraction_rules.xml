@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 起：webhook 連結等於那個頻道的密碼，不跟著雲端備份或換手機走 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="cover_channel.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="cover_channel.xml" />
+    </device-transfer>
+</data-extraction-rules>

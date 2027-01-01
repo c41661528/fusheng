@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8–11：webhook 連結等於那個頻道的密碼，不跟著備份走 -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="cover_channel.xml" />
+</full-backup-content>

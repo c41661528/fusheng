@@ -54,6 +54,9 @@ public final class PlayerCoreTest {
         widgetColors();
         presence();
         covers();
+        channelLinks();
+        channel();
+        channelOverHttp();
         System.out.println("passed " + passed + ", failed " + failed);
         if (failed > 0) System.exit(1);
     }
@@ -142,6 +145,281 @@ public final class PlayerCoreTest {
         String k = PresenceInfo.of("歌", "人", "甲", 0, 0, 0).coverKey();
         eq(k, PresenceInfo.of("歌", "人", "甲", 5000, 200000, 9).coverKey(), "one cover wherever the song is");
         check(!k.equals(PresenceInfo.of("歌", "人", "乙", 0, 0, 0).coverKey()), "another album, another cover");
+    }
+
+    // ------------------------------------------------------------------ covers in the user's own channel
+
+    /** Made up, and put together here so that it does not look like a real one to anybody's scanner. */
+    private static String hook(String id) {
+        return "https://discord.com/api/webhooks/" + id + "/" + new String(new char[68]).replace('\0', 't');
+    }
+
+    private static final String HOOK_ID = "100000000000000001";
+    private static final long HOUR = 3600 * 1000L, T0 = 1800000000000L;
+
+    private static String cdn(String name, long expires) {
+        return "https://cdn.discordapp.com/attachments/1/2/" + name + ".jpg?ex=" + Long.toHexString(expires / 1000) + "&is=1&hm=ab&";
+    }
+
+    private static String message(String id, String url) {
+        return "{\"id\":\"" + id + "\",\"content\":\"\",\"attachments\":[" + (url == null ? "" : "{\"id\":\"9\",\"url\":\"" + url + "\"}") + "]}";
+    }
+
+    /** Plays the channel, the clock and the app's memory. */
+    private static final class Channel implements CoverUpload.Web, CoverUpload.Store, CoverUpload.Clock, CoverUpload.Picture {
+        final java.util.Map<String, String> kept = new java.util.HashMap<String, String>();
+        final java.util.List<String> posts = new java.util.ArrayList<String>(), gets = new java.util.ArrayList<String>();
+        final java.util.List<Integer> outcomes = new java.util.ArrayList<Integer>();
+        CoverUpload.Reply post, get;
+        boolean offline;
+        long now = T0;
+        int drawn;
+        byte[] jpeg = {(byte) 0xFF, (byte) 0xD8, 13, 10, '-', '-', 0, (byte) 0xFF, (byte) 0xD9};
+
+        @Override
+        public CoverUpload.Reply send(String url, String type, byte[] body) throws java.io.IOException {
+            (body == null ? gets : posts).add(url);
+            if (offline) throw new java.io.IOException("can't reach " + url);
+            return body == null ? get : post;
+        }
+
+        @Override
+        public String get(String key) {
+            return kept.get(key);
+        }
+
+        @Override
+        public void put(String key, String value) {
+            if (value == null) kept.remove(key);
+            else kept.put(key, value);
+        }
+
+        @Override
+        public void outcome(String id, int outcome, long now) {
+            eq(HOOK_ID, id, "outcome names the webhook by its public id");
+            outcomes.add(outcome);
+        }
+
+        @Override
+        public long now() {
+            return now;
+        }
+
+        @Override
+        public byte[] jpeg() {
+            drawn++;
+            return jpeg;
+        }
+
+        int last() {
+            return outcomes.isEmpty() ? 0 : outcomes.get(outcomes.size() - 1);
+        }
+    }
+
+    private static CoverUpload.Reply reply(int code, String body) {
+        return new CoverUpload.Reply(code, body, null);
+    }
+
+    static void channelLinks() {
+        String ok = hook(HOOK_ID), v10 = ok.replace("/api/", "/api/v10/");
+        eq(v10, CoverUpload.link(ok), "a webhook link");
+        eq(v10, CoverUpload.link("  " + ok + "/\n"), "with spaces and a slash around it");
+        eq(v10, CoverUpload.link(v10), "its usual form stays");
+        eq(v10, CoverUpload.link(ok.replace("discord.com", "discordapp.com")), "the old domain");
+        eq(v10, CoverUpload.link(ok.replace("discord.com", "ptb.discord.com")), "the test client's domain");
+        String[] bad = {null, "", "hello", ok.replace("https:", "http:"), ok.replace("discord.com", "discord.com.evil.test"),
+                ok.replace("discord.com", "evil.test"), ok.replace("https://", "https://discord.com@evil.test/"),
+                ok.replace("discord.com", "evildiscord.com"), ok + "/messages/1", ok + "?wait=true", ok + "/../x",
+                "https://discord.com/api/webhooks/" + HOOK_ID, "https://discord.com/channels/1/2", "https://discord.gg/abc", ok + " " + ok};
+        for (String b : bad) eq(null, CoverUpload.link(b), "not a webhook link: " + b);
+        eq(HOOK_ID, CoverUpload.webhookId(v10), "the public half");
+        eq(T0, CoverUpload.expires(cdn("a", T0)), "ex= is read");
+        eq(0L, CoverUpload.expires("https://cdn.discordapp.com/a.jpg"), "no ex=");
+    }
+
+    static void channel() {
+        String link = hook(HOOK_ID);
+        Channel c = new Channel();
+        CoverUpload u = new CoverUpload(c, c, c);
+        String first = cdn("first", T0 + 24 * HOUR);
+        c.post = reply(200, message("77", first));
+
+        eq(null, u.url(null, "h1", c), "no link");
+        eq(null, u.url("https://evil.test/api/webhooks/1/2", "h1", c), "another site");
+        eq(0, c.posts.size() + c.gets.size() + c.drawn, "without a link nothing is made or sent");
+
+        eq(first, u.url(link, "h1", c), "uploaded");
+        eq(CoverUpload.link(link) + "?wait=true", c.posts.get(0), "where it is posted");
+        eq(CoverUpload.OK, c.last(), "reported as uploaded");
+        eq(first, u.url(link, "h1", c), "the same picture again");
+        eq(first, new CoverUpload(c, c, c).url(link, "h1", c), "and after a restart");
+        eq(1, c.posts.size(), "uploaded once");
+        eq(0, c.gets.size(), "a good address is used as it is");
+        check(!c.kept.toString().contains("ttt"), "the link's secret half is not kept with the pictures");
+
+        // close to its end: a fresh address from the same message
+        c.now = T0 + 23 * HOUR + 1;
+        String second = cdn("first", T0 + 47 * HOUR);
+        c.get = reply(200, message("77", second));
+        eq(second, u.url(link, "h1", c), "fresh address");
+        eq(CoverUpload.link(link) + "/messages/77", c.gets.get(0), "from the message");
+        eq(second, u.url(link, "h1", c), "which is kept too");
+        eq(1, c.posts.size(), "nothing uploaded for that");
+        eq(1, c.gets.size(), "asked once");
+
+        // the message was deleted
+        c.now = T0 + 47 * HOUR;
+        c.get = reply(404, "{\"message\":\"Unknown Message\",\"code\":10008}");
+        String third = cdn("third", T0 + 71 * HOUR);
+        c.post = reply(200, message("78", third));
+        eq(third, u.url(link, "h1", c), "uploaded again");
+        eq(2, c.posts.size(), "once");
+        c.now = T0 + 71 * HOUR;
+        c.get = reply(200, message("78", null));
+        String fourth = cdn("fourth", T0 + 95 * HOUR);
+        c.post = reply(200, message("79", fourth));
+        eq(fourth, u.url(link, "h1", c), "picture taken out of the message: uploaded again");
+
+        // no answer: left alone for a while, and nothing gets out
+        c.offline = true;
+        int posts = c.posts.size();
+        eq(null, u.url(link, "h2", c), "offline");
+        eq(CoverUpload.NO_ANSWER, c.last(), "reported as no answer");
+        eq(null, u.url(link, "h3", c), "the next song");
+        eq(posts + 1, c.posts.size(), "does not try again at once");
+        eq(fourth, u.url(link, "h1", c), "known addresses still work meanwhile");
+        c.offline = false;
+        c.now += CoverUpload.PAUSE_MS;
+        c.post = reply(200, message("80", cdn("h3", c.now + 24 * HOUR)));
+        check(u.url(link, "h3", c) != null, "tried again later");
+        c.post = reply(503, "");
+        eq(null, u.url(link, "h4", c), "server trouble");
+        eq(CoverUpload.NO_ANSWER, c.last(), "counts as no answer");
+
+        // told to wait
+        for (int way = 0; way < 2; way++) {
+            c = new Channel();
+            u = new CoverUpload(c, c, c);
+            c.post = way == 0 ? reply(429, "{\"message\":\"slow\",\"retry_after\":64.57}") : new CoverUpload.Reply(429, "<html>", "65");
+            eq(null, u.url(link, "h1", c), "429");
+            eq(CoverUpload.SLOW_DOWN, c.last(), "reported as wait");
+            c.post = reply(200, message("81", first));
+            c.now = T0 + 64000;
+            eq(null, u.url(link, "h1", c), "still waiting");
+            eq(1, c.posts.size(), "nothing sent before the time is up");
+            c.now = T0 + 65000;
+            eq(first, u.url(link, "h1", c), "after the wait");
+        }
+
+        // the webhook was deleted
+        c = new Channel();
+        u = new CoverUpload(c, c, c);
+        c.post = reply(404, "{\"message\":\"Unknown Webhook\",\"code\":10015}");
+        eq(null, u.url(link, "h1", c), "webhook gone");
+        eq(CoverUpload.LINK_GONE, c.last(), "reported as a bad link");
+        c.now += 100 * HOUR;
+        eq(null, u.url(link, "h2", c), "stays gone");
+        eq(1, c.posts.size(), "not asked again");
+        u.linkSaved();
+        c.post = reply(200, message("82", cdn("x", c.now + 24 * HOUR)));
+        check(u.url(link, "h2", c) != null, "until a link is saved");
+        c.now += 24 * HOUR;
+        c.get = reply(404, "{\"message\":\"Unknown Webhook\",\"code\":10015}");
+        eq(null, u.url(link, "h2", c), "gone when asking for a fresh address");
+        eq(CoverUpload.LINK_GONE, c.last(), "reported as well");
+        eq(2, c.posts.size(), "and not uploaded into nothing");
+
+        // pictures that are not taken, can't be read, or come back from somewhere odd
+        c = new Channel();
+        u = new CoverUpload(c, c, c);
+        c.post = reply(400, "{}");
+        eq(null, u.url(link, "h1", c), "refused");
+        eq(CoverUpload.REFUSED, c.last(), "reported as refused");
+        eq(null, u.url(link, "h1", c), "refused again");
+        eq(1, c.posts.size(), "but not sent again");
+        c.post = reply(200, message("83", first));
+        eq(first, u.url(link, "h2", c), "the next picture is fine");
+        c.jpeg = null;
+        eq(null, u.url(link, "h3", c), "a picture that can't be read");
+        eq(2, c.posts.size(), "is not sent");
+        c.jpeg = new byte[]{1};
+        String[] odd = {"not json", "{}", message("84", null), message("85", "https://evil.test/a.jpg"), message("../x", first),
+                message("86", "https://cdn.discordapp.com/" + new String(new char[300]).replace('\0', 'x'))};
+        for (int i = 0; i < odd.length; i++) {
+            c.post = reply(200, odd[i]);
+            eq(null, u.url(link, "odd" + i, c), "odd answer " + i);
+            eq(CoverUpload.REFUSED, c.last(), "odd answer reported " + i);
+        }
+
+        // another channel has its own uploads
+        c = new Channel();
+        u = new CoverUpload(c, c, c);
+        c.post = reply(200, message("87", first));
+        u.url(link, "h1", c);
+        eq(1, c.kept.size(), "one picture kept");
+        check(c.kept.keySet().iterator().next().startsWith(HOOK_ID + "/"), "under its own webhook");
+
+        String form = new String(CoverUpload.form("B", new byte[]{1, 2}), UTF8);
+        check(form.contains("name=\"files[0]\"; filename=\"cover.jpg\""), "neutral file name");
+        check(form.contains("\"flags\":4096") && !form.contains("content\""), "silent, and no text");
+    }
+
+    /** The real connection, against a stand-in for Discord on this computer. */
+    static void channelOverHttp() throws Exception {
+        final byte[][] got = new byte[1][];
+        final String[] seen = new String[3];
+        final String fresh = cdn("http", T0 + 24 * HOUR);
+        com.sun.net.httpserver.HttpServer s = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+        s.createContext("/", new com.sun.net.httpserver.HttpHandler() {
+            @Override
+            public void handle(com.sun.net.httpserver.HttpExchange x) throws java.io.IOException {
+                byte[] in = x.getRequestBody().readAllBytes();
+                String path = x.getRequestURI().toString();
+                int code = 200;
+                if (path.startsWith("/moved")) {
+                    code = 302;
+                    x.getResponseHeaders().add("Location", "/stolen");
+                } else if (path.startsWith("/slow")) {
+                    code = 429;
+                    x.getResponseHeaders().add("Retry-After", "65");
+                } else if (path.startsWith("/stolen")) seen[2] = path;
+                else {
+                    got[0] = in;
+                    seen[0] = x.getRequestMethod() + " " + path;
+                    seen[1] = x.getRequestHeaders().getFirst("Content-Type");
+                }
+                byte[] out = message("90", fresh).getBytes(UTF8);
+                x.sendResponseHeaders(code, out.length);
+                x.getResponseBody().write(out);
+                x.close();
+            }
+        });
+        s.start();
+        try {
+            final String base = "http://127.0.0.1:" + s.getAddress().getPort();
+            final CoverUpload.Net net = new CoverUpload.Net();
+            Channel c = new Channel();
+            CoverUpload u = new CoverUpload(c, new CoverUpload.Web() {
+                @Override
+                public CoverUpload.Reply send(String url, String type, byte[] body) throws java.io.IOException {
+                    return net.send(url.replace("https://discord.com", base), type, body);
+                }
+            }, c);
+            String path = CoverUpload.link(hook(HOOK_ID)).substring("https://discord.com".length());
+            eq(fresh, u.url(hook(HOOK_ID), "h", c), "http: uploaded");
+            eq("POST " + path + "?wait=true", seen[0], "http: request");
+            String b = seen[1].substring(seen[1].indexOf("boundary=") + 9);
+            check(java.util.Arrays.equals(CoverUpload.form(b, c.jpeg), got[0]), "http: the picture arrives unharmed");
+            c.now += 24 * HOUR;
+            u.url(hook(HOOK_ID), "h", c);
+            eq("GET " + path + "/messages/90", seen[0], "http: asks for the message");
+            eq("65", net.send(base + "/slow", null, null).retryAfter, "http: Retry-After is read");
+            eq(302, net.send(base + "/moved", null, null).code, "http: not sent on elsewhere");
+            eq(null, seen[2], "http: nobody else gets the link");
+        } finally {
+            s.stop(0);
+        }
     }
 
     static void names() {

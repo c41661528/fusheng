@@ -15,9 +15,12 @@ final class PresenceInfo {
     final long start, end;
     /** The song as the file names it, for finding its cover. */
     final TrackInfo track;
+    /** Where the file is, for the cover in it; never sent. Empty = not known. */
+    final String file;
 
-    private PresenceInfo(TrackInfo track, long start, long end) {
+    private PresenceInfo(TrackInfo track, String file, long start, long end) {
         this.track = track;
+        this.file = file;
         this.title = fit(track.title);
         this.artist = fit(track.artist);
         this.album = fit(track.album);
@@ -26,8 +29,12 @@ final class PresenceInfo {
     }
 
     static PresenceInfo of(String title, String artist, String album, long posMs, long durMs, long nowMs) {
+        return of(title, artist, album, "", posMs, durMs, nowMs);
+    }
+
+    static PresenceInfo of(String title, String artist, String album, String file, long posMs, long durMs, long nowMs) {
         long start = nowMs - Math.max(0, posMs);
-        return new PresenceInfo(new TrackInfo(title, artist, album, durMs, ""), start, durMs > 0 ? start + durMs : 0);
+        return new PresenceInfo(new TrackInfo(title, artist, album, durMs, ""), file, start, durMs > 0 ? start + durMs : 0);
     }
 
     /** Which cover belongs to it: the same song on another album has another one. */

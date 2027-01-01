@@ -9,8 +9,8 @@
 # and in discord-sdk: include\, aar\ (the unpacked discord_partner_sdk.aar), see README.md.
 param(
     [string]$Tools = "$HOME\FuSheng-tools",
-    [int]$VersionCode = 8,
-    [string]$VersionName = '1.3.1',
+    [int]$VersionCode = 9,
+    [string]$VersionName = '1.4.0',
     [string[]]$Abis = @('arm64-v8a')
 )
 $ErrorActionPreference = 'Stop'
@@ -112,7 +112,7 @@ $j = "$Src\java\tw\colin"
 $testSources = @(
     (Get-ChildItem "$j\floatlyrics\core", "$j\shengjing\meta" -Recurse -Filter *.java).FullName
     'Fft', 'Spectrum', 'StereoMath', 'CorrTimeline' | ForEach-Object { "$j\shengjing\analysis\$_.java" }
-    'NaturalOrder', 'WidgetColors', 'PresenceInfo', 'CoverFinder' | ForEach-Object { "$j\shengjing\$_.java" }
+    'NaturalOrder', 'WidgetColors', 'PresenceInfo', 'CoverFinder', 'CoverUpload' | ForEach-Object { "$j\shengjing\$_.java" }
     'PcmRing', 'PcmConvert' | ForEach-Object { "$j\shengjing\audio\$_.java" }
     'tools\jvmtest\tw\colin\floatlyrics\core\CoreTest.java', 'tools\jvmtest\tw\colin\shengjing\PlayerCoreTest.java'
 )

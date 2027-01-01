@@ -11,6 +11,7 @@ import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -22,7 +23,8 @@ import tw.colin.floatlyrics.core.SongMatcher;
 /**
  * Shows the current song on the user's Discord profile through the Discord Social SDK; the native half is
  * src/main/cpp/discord_jni.cpp. The Discord app on the phone does the talking: it has to be installed and signed
- * in, and there is no account linking and no token here.
+ * in, and there is no account linking and no token here. The cover comes from the music file if the user has set up a
+ * channel for that (CoverChannel), else from iTunes, else it is the app's own picture.
  *
  * The SDK is loaded when the first song plays, and everything to do with it happens on one thread of its own, so
  * that a slow Discord can never hold up the music. In a build without the SDK all of this quietly does nothing.
@@ -52,8 +54,11 @@ final class DiscordPresence {
     private static String shownImage;
     private static SharedPreferences covers;            // song -> address of its cover
     private static CoverFinder finder;
-    private static final Set<String> coverless = new HashSet<String>();     // looked for since the app started, in vain
+    private static CoverUpload uploads;                 // used on the web thread
+    private static Context ctx;
+    private static final Set<String> coverless = Collections.synchronizedSet(new HashSet<String>());     // looked for since the app started, in vain
     private static String coverUrl;
+    private static long coverUntil;                     // when to look again, because the address expires; 0 = never
     private static long coverSince;
     private static boolean coverPending;
     private static volatile String coverKey = "";
@@ -94,11 +99,25 @@ final class DiscordPresence {
     static void playing(Context c, Song s, long posMs, long durMs) {
         if (!available()) return;
         if (worker == null) start(c.getApplicationContext());
-        want(PresenceInfo.of(s.title, s.artist, s.album, posMs, durMs, System.currentTimeMillis()));
+        want(PresenceInfo.of(s.title, s.artist, s.album, s.uri.toString(), posMs, durMs, System.currentTimeMillis()));
     }
 
     static void nothing() {
         if (worker != null) want(null);
+    }
+
+    /** The link to the user's channel was set or removed: look for the current song's cover again. */
+    static void coversChanged() {
+        if (worker == null) return;
+        worker.post(new Runnable() {
+            @Override
+            public void run() {
+                coverKey = "";
+                if (uploads != null) uploads.linkSaved();
+            }
+        });
+        worker.removeCallbacks(sync);
+        worker.post(sync);
     }
 
     private static void want(PresenceInfo p) {
@@ -120,7 +139,14 @@ final class DiscordPresence {
                     // by name, so that the app also compiles without the SDK; this loads the SDK's own library too
                     Class.forName(SDK_INIT).getMethod("setEngineActivity", Activity.class).invoke(null, new Host(app));
                     System.loadLibrary("fusheng_discord");
+                    ctx = app;
                     covers = app.getSharedPreferences("covers", Context.MODE_PRIVATE);
+                    uploads = new CoverUpload(new CoverChannel(app), new CoverUpload.Net(), new CoverUpload.Clock() {
+                        @Override
+                        public long now() {
+                            return System.currentTimeMillis();
+                        }
+                    });
                     finder = new CoverFinder(new SongMatcher(new ChineseConverter(new ChineseConverter.Opener() {
                         @Override
                         public InputStream open() throws IOException {
@@ -165,46 +191,74 @@ final class DiscordPresence {
 
     /** The address of the song's cover, or the app's own picture as long as (or if) there is none. */
     private static String image(final PresenceInfo w) {
-        final String key = w.coverKey();
-        if (!key.equals(coverKey)) {
+        final String link = CoverChannel.link(ctx);
+        // with a channel, two files with the same tags may have different pictures
+        final String key = link == null ? w.coverKey() : w.coverKey() + "\n" + w.file;
+        if (!key.equals(coverKey) || coverUntil != 0 && System.currentTimeMillis() > coverUntil) {
             coverKey = key;
-            coverUrl = covers.getString(key, null);
-            coverPending = coverUrl == null && !coverless.contains(key);
+            coverUntil = 0;
+            coverUrl = link == null ? covers.getString(w.coverKey(), null) : null;
+            coverPending = coverUrl == null && (link != null || !coverless.contains(w.coverKey()));
             coverSince = SystemClock.uptimeMillis();
             if (coverPending) web.execute(new Runnable() {
                 @Override
                 public void run() {
-                    if (key.equals(coverKey)) lookUp(key, w);       // else skipped on meanwhile
+                    if (key.equals(coverKey)) lookUp(key, w, link);       // else skipped on meanwhile
                 }
             });
         }
         return coverUrl == null ? PICTURE : coverUrl;
     }
 
-    private static void lookUp(final String key, PresenceInfo w) {
-        String found = null;
+    /** On the web thread: the cover in the file, then iTunes. */
+    private static void lookUp(final String key, PresenceInfo w, String link) {
+        String own = link == null ? null : ownCover(w, link);
+        final String id = w.coverKey();
+        String found = own != null ? own : covers.getString(id, null);
+        final boolean ask = found == null && !coverless.contains(id);
         boolean answered = false;
-        try {
-            found = finder.find(w.track);
-            answered = true;
-        } catch (IOException e) {
-            Log.i(TAG, "no answer about the cover: " + e.getMessage());      // offline: asked again the next time it plays
+        if (ask) {
+            try {
+                found = finder.find(w.track);
+                answered = true;
+            } catch (IOException e) {
+                Log.i(TAG, "no answer about the cover: " + e.getMessage());      // offline: asked again the next time it plays
+            }
+            if (answered) Log.i(TAG, found == null ? "no cover found" : "cover found");
         }
-        if (answered) Log.i(TAG, found == null ? "no cover found" : "cover found");
         final String url = found;
-        final boolean none = answered && found == null;
+        final boolean keep = ask && found != null, none = answered && found == null;
+        final long now = System.currentTimeMillis();
+        // never at once, whatever the phone's clock says
+        final long until = own == null ? 0 : Math.max(CoverUpload.expires(own) - CoverUpload.MARGIN_MS, now + CoverUpload.PAUSE_MS);
         worker.post(new Runnable() {
             @Override
             public void run() {
-                if (url != null) covers.edit().putString(key, url).apply();
-                if (none) coverless.add(key);
+                if (keep) covers.edit().putString(id, url).apply();
+                if (none) coverless.add(id);
                 if (!key.equals(coverKey)) return;
                 coverUrl = url;
+                coverUntil = until;
                 coverPending = false;
                 worker.removeCallbacks(sync);
                 worker.post(sync);
             }
         });
+    }
+
+    /** The address of the file's own cover in the user's channel, or null. */
+    private static String ownCover(PresenceInfo w, String link) {
+        if (!link.equals(CoverChannel.link(ctx))) return null;          // changed or removed while this was waiting
+        final byte[] pic = CoverChannel.embedded(ctx, w.file);
+        if (pic == null || pic.length == 0) return null;
+        String url = uploads.url(link, CoverChannel.hash(pic), new CoverUpload.Picture() {
+            @Override
+            public byte[] jpeg() {
+                return CoverChannel.jpeg(pic);
+            }
+        });
+        Log.i(TAG, url == null ? "own cover not available" : "own cover ready");      // never the address or the link
+        return url;
     }
 
     /** The SDK only gets on with its work, and only reports back, when asked to. */

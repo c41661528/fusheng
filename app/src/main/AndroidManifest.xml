@@ -26,6 +26,8 @@
         android:requestLegacyExternalStorage="true"
         android:extractNativeLibs="false"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/extraction_rules"
         android:supportsRtl="false">
 
         <activity

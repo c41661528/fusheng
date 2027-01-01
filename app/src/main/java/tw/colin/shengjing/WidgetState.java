@@ -62,7 +62,7 @@ final class WidgetState {
         return WidgetColors.of(px, n, n);
     }
 
-    private static Bitmap square(Bitmap b, int max) {
+    static Bitmap square(Bitmap b, int max) {
         if (b.getConfig() == Bitmap.Config.HARDWARE) b = b.copy(Bitmap.Config.ARGB_8888, false);
         int side = Math.min(b.getWidth(), b.getHeight()), out = Math.min(max, side);
         int x = (b.getWidth() - side) / 2, y = (b.getHeight() - side) / 2;
