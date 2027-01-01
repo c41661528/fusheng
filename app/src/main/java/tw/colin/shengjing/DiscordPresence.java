@@ -106,7 +106,7 @@ final class DiscordPresence {
         if (worker != null) want(null);
     }
 
-    /** The link to the user's channel was set or removed: look for the current song's cover again. */
+    /** The link to the user's channel, or how its pictures are given to Discord, was changed: look for the current song's cover again. */
     static void coversChanged() {
         if (worker == null) return;
         worker.post(new Runnable() {
@@ -192,8 +192,9 @@ final class DiscordPresence {
     /** The address of the song's cover, or the app's own picture as long as (or if) there is none. */
     private static String image(final PresenceInfo w) {
         final String link = CoverChannel.link(ctx);
+        final boolean asLink = Settings.get(ctx).getBoolean(Settings.DISCORD_COVER_LINK, false);
         // with a channel, two files with the same tags may have different pictures
-        final String key = link == null ? w.coverKey() : w.coverKey() + "\n" + w.file;
+        final String key = link == null ? w.coverKey() : w.coverKey() + "\n" + w.file + "\n" + asLink;
         if (!key.equals(coverKey) || coverUntil != 0 && System.currentTimeMillis() > coverUntil) {
             coverKey = key;
             coverUntil = 0;
@@ -203,7 +204,7 @@ final class DiscordPresence {
             if (coverPending) web.execute(new Runnable() {
                 @Override
                 public void run() {
-                    if (key.equals(coverKey)) lookUp(key, w, link);       // else skipped on meanwhile
+                    if (key.equals(coverKey)) lookUp(key, w, link, asLink);       // else skipped on meanwhile
                 }
             });
         }
@@ -211,8 +212,8 @@ final class DiscordPresence {
     }
 
     /** On the web thread: the cover in the file, then iTunes. */
-    private static void lookUp(final String key, PresenceInfo w, String link) {
-        String own = link == null ? null : ownCover(w, link);
+    private static void lookUp(final String key, PresenceInfo w, String link, boolean asLink) {
+        String own = link == null ? null : ownCover(w, link, asLink);
         final String id = w.coverKey();
         String found = own != null ? own : covers.getString(id, null);
         final boolean ask = found == null && !coverless.contains(id);
@@ -246,18 +247,19 @@ final class DiscordPresence {
         });
     }
 
-    /** The address of the file's own cover in the user's channel, or null. */
-    private static String ownCover(PresenceInfo w, String link) {
+    /** The address of the file's own cover in the user's channel, ready for the status, or null. */
+    private static String ownCover(PresenceInfo w, String link, boolean asLink) {
         if (!link.equals(CoverChannel.link(ctx))) return null;          // changed or removed while this was waiting
         final byte[] pic = CoverChannel.embedded(ctx, w.file);
         if (pic == null || pic.length == 0) return null;
-        String url = uploads.url(link, CoverChannel.hash(pic), new CoverUpload.Picture() {
+        String url = CoverUpload.forStatus(uploads.url(link, CoverChannel.hash(pic), new CoverUpload.Picture() {
             @Override
             public byte[] jpeg() {
                 return CoverChannel.jpeg(pic);
             }
-        });
-        Log.i(TAG, url == null ? "own cover not available" : "own cover ready");      // never the address or the link
+        }), asLink);
+        // never the address or the link
+        Log.i(TAG, url == null ? "own cover not available" : asLink ? "own cover ready, as a link" : "own cover ready, as mp:");
         return url;
     }
 

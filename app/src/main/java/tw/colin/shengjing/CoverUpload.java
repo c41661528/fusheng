@@ -39,7 +39,7 @@ final class CoverUpload {
 
     private static final Pattern LINK = Pattern.compile(
             "https://(?:(?:ptb|canary)\\.)?discord(?:app)?\\.com/api/(?:v\\d{1,2}/)?webhooks/(\\d{15,22})/([A-Za-z0-9_-]{40,120})/?");
-    private static final Pattern PICTURE = Pattern.compile("https://(?:cdn\\.discordapp\\.com|media\\.discordapp\\.net)/\\S+");
+    private static final Pattern PICTURE = Pattern.compile("https://(?:cdn\\.discordapp\\.com|media\\.discordapp\\.net)/(\\S+)");
     private static final Pattern EXPIRES = Pattern.compile("[?&]ex=([0-9a-fA-F]{1,12})(?:&|$)");
     private static final Pattern ID = Pattern.compile("\\d{1,22}");
 
@@ -112,6 +112,20 @@ final class CoverUpload {
     static long expires(String url) {
         Matcher m = EXPIRES.matcher(url == null ? "" : url);
         return m.find() ? Long.parseLong(m.group(1), 16) * 1000 : 0;
+    }
+
+    /**
+     * The picture's address the way it goes into the status: in Discord's own short form, "mp:attachments/…", or as a link to
+     * its picture server. Both keep the whole query, because Discord shows nobody the picture without the signature in it.
+     * The link Discord gives out itself, on cdn.discordapp.com, left a blank where the cover should be.
+     *
+     * @return null if this is not a picture on Discord, or gets longer than Discord takes
+     */
+    static String forStatus(String url, boolean asLink) {
+        Matcher m = PICTURE.matcher(url == null ? "" : url);
+        if (!m.matches()) return null;
+        String s = (asLink ? "https://media.discordapp.net/" : "mp:") + m.group(1);
+        return s.length() > MAX_URL ? null : s;
     }
 
     /** The user saved a link: try it, even if it is the one that did not work before. */

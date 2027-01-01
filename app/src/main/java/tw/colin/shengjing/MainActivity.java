@@ -566,7 +566,8 @@ public final class MainActivity extends Activity implements PlayerService.UiList
         if (DiscordPresence.available()) s.item(R.drawable.ic_album, "Discord 用檔案裡的封面", CoverChannel.status(this), new Runnable() {
             @Override
             public void run() {
-                coverChannelDialog();
+                if (CoverChannel.link(MainActivity.this) == null) coverChannelDialog();
+                else coverChannelSettings();
             }
         });
         s.show();
@@ -655,6 +656,32 @@ public final class MainActivity extends Activity implements PlayerService.UiList
                 })
                 .setNegativeButton("取消", null)
                 .show());
+    }
+
+    /** With a channel set up: how its pictures are given to Discord, and the way to its link. */
+    private void coverChannelSettings() {
+        final boolean cur = prefs.getBoolean(Settings.DISCORD_COVER_LINK, false);
+        Sheet s = new Sheet(this).title("Discord 用檔案裡的封面", CoverChannel.status(this), null);
+        s.section("給 Discord 的封面網址。狀態上的封面是空白時，換另一種試試");
+        for (final boolean asLink : new boolean[]{false, true}) {
+            s.choice(asLink ? "https://media.discordapp.net/…" : "mp:attachments/…（預設）", asLink == cur, new Runnable() {
+                @Override
+                public void run() {
+                    if (asLink == cur) return;
+                    prefs.edit().putBoolean(Settings.DISCORD_COVER_LINK, asLink).apply();
+                    DiscordPresence.coversChanged();
+                    toast("已更改，正在播的歌會馬上更新");
+                }
+            });
+        }
+        s.divider();
+        s.item(0, "更換或移除連結", new Runnable() {
+            @Override
+            public void run() {
+                coverChannelDialog();
+            }
+        });
+        s.show();
     }
 
     /** Sets, changes or removes the link to the user's own channel. The link itself is never shown again. */

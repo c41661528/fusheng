@@ -32,6 +32,7 @@ public final class Settings {
     public static final String NOW_LYRICS = "now_lyrics";       // 播放 page shows the full lyrics instead of the cover
     public static final String ANALYSIS_TAB = "analysis_tab";   // 0 spectrum, 1 stereo field
     public static final String DISCORD = "discord";             // show the song on the user's Discord profile
+    public static final String DISCORD_COVER_LINK = "discord_cover_link";   // the file's own cover: false mp:…, true https://media.discordapp.net/…
 
     private Settings() {}
 

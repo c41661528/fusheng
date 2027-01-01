@@ -57,6 +57,7 @@ public final class PlayerCoreTest {
         channelLinks();
         channel();
         channelOverHttp();
+        statusForms();
         System.out.println("passed " + passed + ", failed " + failed);
         if (failed > 0) System.exit(1);
     }
@@ -362,6 +363,65 @@ public final class PlayerCoreTest {
         String form = new String(CoverUpload.form("B", new byte[]{1, 2}), UTF8);
         check(form.contains("name=\"files[0]\"; filename=\"cover.jpg\""), "neutral file name");
         check(form.contains("\"flags\":4096") && !form.contains("content\""), "silent, and no text");
+    }
+
+    /** An address of exactly this length, the way Discord gives them out. */
+    private static String cdnOfLength(int length) {
+        int rest = length - cdn("", T0).length();
+        return cdn(new String(new char[rest]).replace('\0', 'x'), T0);
+    }
+
+    /** How the address of an uploaded picture goes into the status. */
+    static void statusForms() {
+        String path = "attachments/100000000000000002/100000000000000003/cover.jpg?ex=6b49d200&is=6b488080&hm="
+                + new String(new char[64]).replace('\0', 'a') + "&";
+        for (String host : new String[]{"https://cdn.discordapp.com/", "https://media.discordapp.net/"}) {
+            eq("mp:" + path, CoverUpload.forStatus(host + path, false), "mp: and everything after the host, from " + host);
+            eq("https://media.discordapp.net/" + path, CoverUpload.forStatus(host + path, true), "the link with its whole query, from " + host);
+        }
+        String longer = path.replace("/cover.jpg", "/100000000000000004/cover.jpg");
+        eq("mp:" + longer, CoverUpload.forStatus("https://cdn.discordapp.com/" + longer, false), "another number in the path");
+
+        String[] bad = {null, "", "cover.jpg", "http://cdn.discordapp.com/" + path, "https://evil.test/" + path,
+                "https://cdn.discordapp.com.evil.test/" + path, "https://evil.test/https://cdn.discordapp.com/" + path,
+                "https://cdn.discordapp.com@evil.test/" + path, "https://cdn.discordapp.com/", "https://cdn.discordapp.com/a b.jpg",
+                "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"};
+        for (boolean asLink : new boolean[]{false, true})
+            for (String b : bad) eq(null, CoverUpload.forStatus(b, asLink), "not a picture on Discord: " + b);
+
+        // Discord takes 300 characters; what counts is the length of what it is sent
+        eq(300, cdnOfLength(300).length(), "the test's own addresses");
+        eq(300, CoverUpload.forStatus(cdnOfLength(298), true).length(), "the longest link");
+        eq(null, CoverUpload.forStatus(cdnOfLength(299), true), "a link that gets too long");
+        eq(275, CoverUpload.forStatus(cdnOfLength(299), false).length(), "the same as mp: is fine");
+        eq(300, CoverUpload.forStatus(cdnOfLength(324), false).length(), "the longest mp:");
+        eq(null, CoverUpload.forStatus(cdnOfLength(325), false), "an mp: that gets too long");
+
+        // what 1.4.0 kept still works, in both forms and without asking or uploading anything
+        String link = hook(HOOK_ID), first = cdn("first", T0 + 24 * HOUR), second = cdn("first", T0 + 47 * HOUR);
+        Channel c = new Channel();
+        c.kept.put(HOOK_ID + "/h1", "77|" + first);
+        CoverUpload u = new CoverUpload(c, c, c);
+        for (boolean asLink : new boolean[]{false, true, false}) {
+            String s = CoverUpload.forStatus(u.url(link, "h1", c), asLink);
+            check(s != null && s.startsWith(asLink ? "https://media.discordapp.net/attachments/" : "mp:attachments/"), "changing the form: " + s);
+            eq(T0 + 24 * HOUR, CoverUpload.expires(s), "the end can be read from it");
+            check(!s.contains(HOOK_ID) && !s.contains("ttt"), "nothing of the webhook's link in it");
+        }
+        eq(0, c.posts.size() + c.gets.size() + c.drawn, "changing the form sends nothing to the channel");
+        eq("77|" + first, c.kept.get(HOOK_ID + "/h1"), "what is kept stays as it was");
+
+        // a fresh address comes through in both
+        c.now = T0 + 23 * HOUR + 1;
+        c.get = reply(200, message("77", second));
+        for (boolean asLink : new boolean[]{false, true})
+            eq(T0 + 47 * HOUR, CoverUpload.expires(CoverUpload.forStatus(u.url(link, "h1", c), asLink)), "a fresh address, as " + (asLink ? "a link" : "mp:"));
+        eq(1, c.gets.size(), "asked for once");
+
+        // no picture from the channel: none for the status, so that the next place is asked
+        c = new Channel();
+        c.offline = true;
+        eq(null, CoverUpload.forStatus(new CoverUpload(c, c, c).url(link, "h1", c), false), "no answer, no address");
     }
 
     /** The real connection, against a stand-in for Discord on this computer. */
