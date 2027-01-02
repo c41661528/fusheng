@@ -21,6 +21,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -52,9 +53,11 @@ final class LibraryPage extends LinearLayout {
     /** What the list shows: Song, Library.Group (folder row), Library.Group[] (a row of covers), or a HEAD_* mark. */
     private final List<Object> items = new ArrayList<Object>();
     private static final Object HEAD_GROUP = new Object(), HEAD_SONGS = new Object();
-    private final List<Song> shown = new ArrayList<Song>();
+    private List<Song> shown = Collections.emptyList();
+    private String query = "";
     private List<Library.Group> groups = new ArrayList<Library.Group>();
-    private List<Song> groupedFrom;
+    private List<Song> library;
+    private List<Library.Group> albums, folders;
     private int groupedMode = -1;
     private Library.Group openGroup;
     private String reopenKey;
@@ -241,7 +244,7 @@ final class LibraryPage extends LinearLayout {
     }
 
     private boolean searching() {
-        return search.getText().toString().trim().length() > 0;
+        return !query.isEmpty();
     }
 
     /** Back key: leave the search, then the open album; false when there is nothing to go back from. */
@@ -343,32 +346,54 @@ final class LibraryPage extends LinearLayout {
 
     void refresh() {
         PlayerService svc = host.svc;
-        shown.clear();
         items.clear();
         boolean canRead = Library.canRead(host);
-        List<Song> all = svc == null ? new ArrayList<Song>() : svc.library();
+        List<Song> all = svc == null ? Collections.<Song>emptyList() : svc.library();
+        // PlayerService replaces its list on both scan and sort. Reuse the sorted groups
+        // across mode changes only while they belong to the same snapshot.
+        boolean sameLibrary = library == all;
+        if (!sameLibrary) {
+            library = all;
+            albums = folders = null;
+            groups = Collections.emptyList();
+            groupedMode = -1;
+        }
         String q = search.getText().toString().trim();
         int mode = modes.selected();
-        boolean searching = !q.isEmpty();
+        String previous = query;
+        query = q.toLowerCase(Locale.ROOT);
+        boolean searching = !query.isEmpty();
         if (searching) {
-            for (Song s : all) if (Library.matches(s, q)) shown.add(s);
+            // Narrowing a query can only remove hits. Use the folded strings for this
+            // check too, since some Unicode lower-case mappings depend on context.
+            if (!sameLibrary || !query.equals(previous)) {
+                List<Song> candidates = sameLibrary && !previous.isEmpty() && query.contains(previous) ? shown : all;
+                shown = new ArrayList<Song>();
+                for (Song s : candidates) if (s.matchesLower(query)) shown.add(s);
+            }
             items.addAll(shown);
         } else if (mode == MODE_ALL) {
-            shown.addAll(all);
+            shown = all;
             if (!shown.isEmpty()) items.add(HEAD_SONGS);
             items.addAll(shown);
         } else {
-            if (groupedFrom != all || groupedMode != mode) {
+            shown = Collections.emptyList();
+            if (groupedMode != mode) {
                 String again = openGroup != null ? openGroup.key : reopenKey;
-                groups = mode == MODE_FOLDER ? Library.byFolder(all) : Library.byAlbum(all);
-                groupedFrom = all;
+                if (mode == MODE_FOLDER) {
+                    if (folders == null) folders = Library.byFolder(all);
+                    groups = folders;
+                } else {
+                    if (albums == null) albums = Library.byAlbum(all);
+                    groups = albums;
+                }
                 groupedMode = mode;
                 openGroup = null;                 // rescanned, or back after a colour change: find the same group again
                 if (again != null) for (Library.Group g : groups) if (g.key.equals(again)) openGroup = g;
                 if (!all.isEmpty()) reopenKey = null;
             }
             if (openGroup != null) {
-                shown.addAll(openGroup.songs);
+                shown = openGroup.songs;
                 items.add(HEAD_GROUP);
                 items.addAll(shown);
             } else if (mode == MODE_FOLDER) {
@@ -409,7 +434,18 @@ final class LibraryPage extends LinearLayout {
 
     /** The current song or play state changed: only the marks in the rows need an update. */
     void refreshMarks() {
-        adapter.notifyDataSetChanged();
+        // Rebinding the adapter would recreate the header and remeasure every visible
+        // row even for pause/resume. Off-screen rows get current state in getView().
+        Song cur = host.svc == null ? null : host.svc.current();
+        boolean playing = host.svc != null && host.svc.wantsPlaying();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            Object tag = list.getChildAt(i).getTag();
+            if (tag instanceof SongRow) mark((SongRow) tag, cur, playing);
+            else if (tag instanceof Cell) mark((Cell) tag, cur, playing);
+            else if (tag instanceof Cell[]) {
+                for (Cell c : (Cell[]) tag) if (c.group != null) mark(c, cur, playing);
+            }
+        }
     }
 
     private String letter(int pos) {
@@ -442,7 +478,7 @@ final class LibraryPage extends LinearLayout {
         s.item(R.drawable.ic_shuffle, in ? "隨機播放這" + (folder ? "個資料夾" : "張專輯") : "隨機播放全部", new Runnable() {
             @Override
             public void run() {
-                shuffle(in || searching() && !shown.isEmpty() ? new ArrayList<Song>(shown) : svc.library());
+                shuffle(in || searching() && !shown.isEmpty() ? shown : svc.library());
             }
         });
         s.item(R.drawable.ic_sort, "全部歌曲的排序", sortName(), new Runnable() {
@@ -551,7 +587,7 @@ final class LibraryPage extends LinearLayout {
     private void playShown(Song s) {
         if (host.svc == null) return;
         leaveSearch();
-        host.svc.playList(new ArrayList<Song>(shown), Math.max(0, shown.indexOf(s)));
+        host.svc.playList(shown, Math.max(0, shown.indexOf(s)));
         host.showPage(1);
     }
 
@@ -579,6 +615,7 @@ final class LibraryPage extends LinearLayout {
         BarsView bars;
         TextView number, title, sub;
         Song song;
+        boolean numbered;
     }
 
     private static final class Cell {
@@ -714,8 +751,8 @@ final class LibraryPage extends LinearLayout {
             h = (SongRow) v.getTag();
         }
         h.song = s;
-        boolean on = cur != null && cur.id == s.id;
         boolean numbered = inGroup() && modes.selected() == MODE_ALBUM && !openGroup.key.equals("none:");
+        h.numbered = numbered;
         ViewGroup.LayoutParams lp = h.lead.getLayoutParams();
         int lw = dp(numbered ? 30 : 48);
         if (lp.width != lw) {
@@ -724,13 +761,9 @@ final class LibraryPage extends LinearLayout {
         }
         h.art.setVisibility(numbered ? GONE : VISIBLE);
         if (!numbered) host.art.bind(h.art, s, ArtLoader.SMALL);
-        h.number.setVisibility(numbered && !on ? VISIBLE : GONE);
-        if (numbered) h.number.setText(s.track % 1000 > 0 ? String.valueOf(s.track % 1000) : "–");
-        h.dim.setVisibility(on && !numbered ? VISIBLE : GONE);
-        h.bars.setVisibility(on ? VISIBLE : GONE);
-        h.bars.setMoving(on && playing);
-        h.title.setText(s.title);
-        h.title.setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT);
+        if (numbered) Ui.setText(h.number, s.track % 1000 > 0 ? String.valueOf(s.track % 1000) : "–");
+        Ui.setText(h.title, s.title);
+        mark(h, cur, playing);
         String time = s.durationMs > 0 ? Ui.time(s.durationMs) : "";
         String sub = s.artist.isEmpty() ? time : time.isEmpty() ? s.artist : s.artist + " · " + time;
         if (!searching() && modes.selected() == MODE_ALL) {           // show what the list is sorted by
@@ -738,8 +771,18 @@ final class LibraryPage extends LinearLayout {
             if (sort == Library.SORT_FILE && !s.fileName.isEmpty()) sub = s.fileName;
             else if (sort == Library.SORT_ALBUM && !s.album.isEmpty()) sub = s.artist.isEmpty() ? s.album : s.album + " · " + s.artist;
         }
-        h.sub.setText(sub);
+        Ui.setText(h.sub, sub);
         return v;
+    }
+
+    private void mark(SongRow h, Song cur, boolean playing) {
+        boolean on = cur != null && cur.id == h.song.id;
+        h.number.setVisibility(h.numbered && !on ? VISIBLE : GONE);
+        h.dim.setVisibility(on && !h.numbered ? VISIBLE : GONE);
+        h.bars.setVisibility(on ? VISIBLE : GONE);
+        h.bars.setMoving(on && playing);
+        int color = on ? Ui.ACCENT_TEXT : Ui.TEXT;
+        if (h.title.getCurrentTextColor() != color) h.title.setTextColor(color);
     }
 
     private View folderRow(Library.Group g, View v, Song cur, boolean playing) {
@@ -795,14 +838,19 @@ final class LibraryPage extends LinearLayout {
 
     private void fill(Cell h, Library.Group g, Song cur, boolean playing, int size) {
         h.group = g;
-        h.title.setText(g.title);
-        h.sub.setText(g.subtitle);
+        Ui.setText(h.title, g.title);
+        Ui.setText(h.sub, g.subtitle);
         host.art.bind(h.art, g.songs.get(0), size);
-        boolean on = g.contains(cur);
+        mark(h, cur, playing);
+    }
+
+    private void mark(Cell h, Song cur, boolean playing) {
+        boolean on = h.group.contains(cur);
         h.dim.setVisibility(on ? VISIBLE : GONE);
         h.bars.setVisibility(on ? VISIBLE : GONE);
         h.bars.setMoving(on && playing);
-        h.title.setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT);
+        int color = on ? Ui.ACCENT_TEXT : Ui.TEXT;
+        if (h.title.getCurrentTextColor() != color) h.title.setTextColor(color);
     }
 
     private View gridRow(Library.Group[] gs, View v, Song cur, boolean playing) {

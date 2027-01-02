@@ -19,7 +19,12 @@ public final class SpectrogramView extends View {
     private Bitmap bmp;             // GRAM_COLS x GRAM_ROWS, column (count % COLS) is the newest written
     private long drawnCount = -1;
     private int rate = 48000;
-    private final int[] colPixels = new int[LiveAnalyzer.GRAM_ROWS];
+    private static final int BATCH = 32;
+    private static final String[] TIMES = {"-30 s", "-20 s", "-10 s", "現在"};
+    private final int[] pixels = new int[BATCH * LiveAnalyzer.GRAM_ROWS];
+    private final float[][] pending = new float[LiveAnalyzer.GRAM_COLS][];
+    private final Rect src = new Rect();
+    private final RectF dst = new RectF();
 
     public SpectrogramView(Context c) {
         super(c);
@@ -47,25 +52,43 @@ public final class SpectrogramView extends View {
             bmp = Bitmap.createBitmap(LiveAnalyzer.GRAM_COLS, LiveAnalyzer.GRAM_ROWS, Bitmap.Config.ARGB_8888);
             bmp.eraseColor(palette[0]);
         }
-        boolean changed = false;
+        // The analyzer publishes immutable columns. Snapshot just the references under
+        // its lock, then colour and upload contiguous tiles outside the critical section.
+        int cols = LiveAnalyzer.GRAM_COLS, rows = LiveAnalyzer.GRAM_ROWS;
+        long from, end;
         synchronized (g) {
             rate = g.rate > 0 ? g.rate : rate;
-            long from = Math.max(drawnCount + 1, g.count - LiveAnalyzer.GRAM_COLS);
-            if (drawnCount < 0) from = Math.max(0, g.count - LiveAnalyzer.GRAM_COLS);
-            for (long k = from; k < g.count; k++) {
-                float[] col = g.cols[(int) (k % LiveAnalyzer.GRAM_COLS)];
-                if (col == null) continue;
-                int rows = LiveAnalyzer.GRAM_ROWS;
+            end = g.count;
+            from = Math.max(drawnCount + 1, end - cols);
+            for (long k = from; k < end; k++) {
+                int x = (int) (k % cols);
+                pending[x] = g.cols[x];
+            }
+        }
+        boolean changed = false;
+        while (from < end) {
+            int x = (int) (from % cols);
+            if (pending[x] == null) {
+                from++;
+                continue;
+            }
+            int limit = (int) Math.min(end - from, Math.min(BATCH, cols - x));
+            int width = 1;
+            while (width < limit && pending[x + width] != null) width++;
+            for (int i = 0; i < width; i++) {
+                float[] col = pending[x + i];
+                pending[x + i] = null;
                 for (int r = 0; r < rows; r++) {
                     float t = (col[r] - LO) / (HI - LO);
                     int idx = (int) (Math.max(0, Math.min(1, t)) * 255);
-                    colPixels[rows - 1 - r] = palette[idx];
+                    pixels[(rows - 1 - r) * width + i] = palette[idx];
                 }
-                bmp.setPixels(colPixels, 0, 1, (int) (k % LiveAnalyzer.GRAM_COLS), 0, 1, rows);
-                changed = true;
             }
-            drawnCount = g.count - 1;
+            bmp.setPixels(pixels, 0, width, x, 0, width, rows);
+            from += width;
+            changed = true;
         }
+        drawnCount = end - 1;
         if (changed) invalidate();
     }
 
@@ -82,9 +105,14 @@ public final class SpectrogramView extends View {
             int newest = (int) ((drawnCount + 1) % cols);     // oldest column sits right after the newest
             float split = (cols - newest) / (float) cols;
             float xs = left + (right - left) * split;
-            c.drawBitmap(bmp, new Rect(newest, 0, cols, bmp.getHeight()), new RectF(left, top, xs, bottom), bmpPaint);
-            if (newest > 0)
-                c.drawBitmap(bmp, new Rect(0, 0, newest, bmp.getHeight()), new RectF(xs, top, right, bottom), bmpPaint);
+            src.set(newest, 0, cols, bmp.getHeight());
+            dst.set(left, top, xs, bottom);
+            c.drawBitmap(bmp, src, dst, bmpPaint);
+            if (newest > 0) {
+                src.set(0, 0, newest, bmp.getHeight());
+                dst.set(xs, top, right, bottom);
+                c.drawBitmap(bmp, src, dst, bmpPaint);
+            }
         }
         float nyq = rate / 2f;
         float step = nyq > 30000 ? 10 : 5;
@@ -94,13 +122,12 @@ public final class SpectrogramView extends View {
             c.drawText(String.valueOf((int) k), left - Ui.dp(getContext(), 5), y + label.getTextSize() * 0.35f, label);
         }
         label.setTextAlign(Paint.Align.CENTER);
-        String[] t = {"-30 s", "-20 s", "-10 s", "現在"};
         for (int i = 0; i < 4; i++) {
             float x = left + (right - left) * i / 3f;
             if (i == 0) label.setTextAlign(Paint.Align.LEFT);
             else if (i == 3) label.setTextAlign(Paint.Align.RIGHT);
             else label.setTextAlign(Paint.Align.CENTER);
-            c.drawText(t[i], x, bottom + label.getTextSize() * 1.4f, label);
+            c.drawText(TIMES[i], x, bottom + label.getTextSize() * 1.4f, label);
         }
     }
 }

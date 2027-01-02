@@ -96,6 +96,10 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     private boolean libraryLoaded, libraryLoading;
     private List<Song> queue = new ArrayList<Song>();
     private int index = -1;
+    private boolean queueDirty = true;
+    private Song publishedSong;
+    private Bitmap publishedCover;
+    private long publishedDuration;
     private Song current;
     private boolean wantPlaying;
     private boolean resumeOnFocus;
@@ -243,8 +247,13 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         wantPlaying = false;
         pushWidget();
         DiscordPresence.nothing();
+        songGen++;                 // ignore pending reads after the service goes away
         main.removeCallbacksAndMessages(null);
+        listeners.clear();
         if (whole != null) whole.cancel();
+        whole = null;
+        io.shutdownNow();
+        wholeExec.shutdownNow();
         analyzer.shutdown();
         engine.close();
         abandonFocus();
@@ -294,7 +303,8 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     // ------------------------------------------------------------------ library
 
     public void loadLibrary(final boolean force) {
-        if (libraryLoading || (libraryLoaded && !force)) return;
+        // A permission result can still reach an activity holding the old service.
+        if (io.isShutdown() || libraryLoading || (libraryLoaded && !force)) return;
         if (!Library.canRead(this)) return;
         libraryLoading = true;
         io.execute(new Runnable() {
@@ -305,6 +315,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
                 main.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (io.isShutdown()) return;
                         libraryLoading = false;
                         libraryLoaded = true;
                         library = list;
@@ -360,7 +371,9 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     }
 
     private void start(Song s, long posMs, boolean play) {
+        if (io.isShutdown()) return;
         songGen++;
+        queueDirty = true;          // the persisted window moves with the current index
         current = s;
         wantPlaying = play;
         format = null;
@@ -406,6 +419,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     }
 
     public void play() {
+        if (io.isShutdown()) return;
         if (current == null) {
             if (!library.isEmpty()) playList(library, 0);
             return;
@@ -538,7 +552,9 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     public void onFormat(AudioEngine.Format f) {
         format = f;
         errorsInRow = 0;
-        pushDiscord();                           // some songs' length is only known from here on
+        // The decoder can report a missing duration after the cover has already been published.
+        if (duration() != publishedDuration) updateSession();
+        else pushDiscord();
         firePlayer();
     }
 
@@ -592,9 +608,10 @@ public final class PlayerService extends Service implements AudioEngine.Listener
             @Override
             public void run() {
                 if (gen != songGen) return;                 // skipped on meanwhile
-                AudioFileInfo info = readInfo(s);
-                final AudioFileInfo fi = info;
+                final AudioFileInfo fi = readInfo(s);
+                if (gen != songGen) return;
                 final Bitmap art = readCover(PlayerService.this, s);
+                if (gen != songGen) return;
                 final WidgetState ws = WidgetState.of(s, art);
                 if (gen == songGen) ws.save(PlayerService.this);
                 main.post(new Runnable() {
@@ -795,7 +812,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     public void startWholeAnalysis() {
         final Song s = current;
-        if (s == null || whole != null) return;
+        if (s == null || whole != null || wholeExec.isShutdown()) return;
         final WholeSongAnalyzer w = new WholeSongAnalyzer();
         whole = w;
         wholeDone = 0;
@@ -950,13 +967,20 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         if (s == null) return;
         pushWidget();
         pushDiscord();
-        MediaMetadata.Builder mb = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, duration());
-        if (cover != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
-        session.setMetadata(mb.build());
+        // A seek or pause only needs a playback-state update. Avoid re-sending the bitmap over Binder.
+        long duration = duration();
+        if (s != publishedSong || cover != publishedCover || duration != publishedDuration) {
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+            if (cover != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
+            session.setMetadata(mb.build());
+            publishedSong = s;
+            publishedCover = cover;
+            publishedDuration = duration;
+        }
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP;
@@ -1055,14 +1079,20 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     private void saveState() {
         if (current == null) return;
-        StringBuilder q = new StringBuilder();
-        int from = Math.max(0, index - 1500), to = Math.min(queue.size(), index + 1500);
-        for (int i = from; i < to; i++) {
-            if (q.length() > 0) q.append(',');
-            q.append(queue.get(i).id);
+        SharedPreferences.Editor edit = prefs.edit().putLong(Settings.LAST_SONG, current.id)
+                .putLong(Settings.LAST_POS, Math.max(0, engine.positionMs()));
+        // The five-second position checkpoint usually has the same queue of up to 3000 IDs.
+        if (queueDirty) {
+            StringBuilder q = new StringBuilder();
+            int from = Math.max(0, index - 1500), to = Math.min(queue.size(), index + 1500);
+            for (int i = from; i < to; i++) {
+                if (q.length() > 0) q.append(',');
+                q.append(queue.get(i).id);
+            }
+            edit.putString(Settings.QUEUE, q.toString());
+            queueDirty = false;
         }
-        prefs.edit().putLong(Settings.LAST_SONG, current.id).putLong(Settings.LAST_POS, Math.max(0, engine.positionMs()))
-                .putString(Settings.QUEUE, q.toString()).apply();
+        edit.apply();
     }
 
     private void restoreState() {

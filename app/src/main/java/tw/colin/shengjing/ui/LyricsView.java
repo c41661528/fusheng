@@ -16,10 +16,10 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.OverScroller;
 
+import java.util.HashMap;
 import java.util.List;
 
 import tw.colin.floatlyrics.core.Lyrics;
-import tw.colin.floatlyrics.core.WordLyrics;
 
 /**
  * Scrolling synced lyrics: the current line in the main colour near the upper middle, with romaji and translation
@@ -35,7 +35,8 @@ public final class LyricsView extends View {
 
     private final TextPaint main = new TextPaint(Paint.ANTI_ALIAS_FLAG), sub = new TextPaint(Paint.ANTI_ALIAS_FLAG),
             roma = new TextPaint(Paint.ANTI_ALIAS_FLAG), msg = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fade = new Paint();
+    private final Paint fadeTop = new Paint(), fadeBottom = new Paint();
+    private final float fadeHeight;
     private final GestureDetector gestures;
     private final OverScroller fling;
 
@@ -48,6 +49,7 @@ public final class LyricsView extends View {
     private int layoutWidth = -1;
     private int current = -1;
     private long time;
+    private float fill = -1f;
     private float scrollY;
     private boolean manual, snap = true;
     private long lastFrame;
@@ -55,6 +57,13 @@ public final class LyricsView extends View {
     private int claim;                 // this touch: 0 undecided, 1 ours (vertical), -1 the pager's (sideways)
     private final int slop;
     private long lastTouch;
+    private boolean resumePending;
+    private final Runnable resumeCheck = new Runnable() {
+        @Override public void run() {
+            resumePending = false;
+            if (manual) invalidate();
+        }
+    };
     private OnLineTap tapListener;
     private final float gap, subGap;
 
@@ -72,6 +81,11 @@ public final class LyricsView extends View {
         msg.setTextAlign(Paint.Align.CENTER);
         gap = Ui.dp(c, 22);
         subGap = Ui.dp(c, 4);
+        fadeHeight = Ui.dp(c, 36);
+        PorterDuffXfermode mask = new PorterDuffXfermode(PorterDuff.Mode.DST_IN);
+        fadeTop.setXfermode(mask);
+        fadeBottom.setXfermode(mask);
+        fadeTop.setShader(new LinearGradient(0, 0, 0, fadeHeight, 0x00000000, 0xFF000000, Shader.TileMode.CLAMP));
         fling = new OverScroller(c);
         gestures = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -125,11 +139,14 @@ public final class LyricsView extends View {
         this.words = words;
         if (!same) {
             layoutWidth = -1;
+            lay = layTrans = layRoma = null;
+            top = height = null;
             current = -2;
             snap = true;
             manual = false;
             if (l == null) scrollY = 0;
         }
+        fill = words && l != null ? l.wordFraction(current, time) : -1f;
         invalidate();
     }
 
@@ -143,9 +160,10 @@ public final class LyricsView extends View {
         time = t;
         if (lyrics == null) return;
         int i = lyrics.indexAt(t);
-        boolean filling = words && i >= 0 && i < lyrics.lines.size() && lyrics.lines.get(i).wt != null;
-        if (i != current || filling || !settled()) {
+        float nextFill = words ? lyrics.wordFraction(i, t) : -1f;
+        if (i != current || nextFill != fill || !settled()) {
             current = i;
+            fill = nextFill;
             invalidate();
         }
     }
@@ -166,24 +184,21 @@ public final class LyricsView extends View {
         layRoma = new StaticLayout[n];
         top = new float[n];
         height = new float[n];
+        // Repeated choruses share layout work. Each cache belongs to one paint and one width.
+        HashMap<String, StaticLayout> texts = new HashMap<>(), translations = new HashMap<>(), romaji = new HashMap<>();
         float y = 0;
         for (int i = 0; i < n; i++) {
             Lyrics.Line l = lines.get(i);
             String text = l.text == null ? "" : l.text.trim();
-            float h;
-            if (text.isEmpty()) {
-                lay[i] = make("♪", main, w);
-                h = lay[i].getHeight() * 0.9f;
-            } else {
-                lay[i] = make(text, main, w);
-                h = lay[i].getHeight();
-            }
+            lay[i] = make(texts, text.isEmpty() ? "♪" : text, main, w);
+            float h = lay[i].getHeight();
+            if (text.isEmpty()) h *= 0.9f;
             if (showRoma && l.roma != null && !l.roma.trim().isEmpty() && !lyrics.repeatsRomaji(i) && !text.isEmpty()) {
-                layRoma[i] = make(l.roma.trim(), roma, w);
+                layRoma[i] = make(romaji, l.roma.trim(), roma, w);
                 h += subGap + layRoma[i].getHeight();
             }
             if (showTrans && l.trans != null && !l.trans.trim().isEmpty() && !text.isEmpty()) {
-                layTrans[i] = make(l.trans.trim(), sub, w);
+                layTrans[i] = make(translations, l.trans.trim(), sub, w);
                 h += subGap + layTrans[i].getHeight();
             }
             top[i] = y;
@@ -193,12 +208,16 @@ public final class LyricsView extends View {
         total = y;
     }
 
-    private static StaticLayout make(String s, TextPaint p, int w) {
-        return StaticLayout.Builder.obtain(s, 0, s.length(), p, w)
+    private static StaticLayout make(HashMap<String, StaticLayout> cache, String s, TextPaint p, int w) {
+        StaticLayout layout = cache.get(s);
+        if (layout != null) return layout;
+        layout = StaticLayout.Builder.obtain(s, 0, s.length(), p, w)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setLineSpacing(0, 1.08f)
                 .setIncludePad(false)
                 .build();
+        cache.put(s, layout);
+        return layout;
     }
 
     private float anchor() {
@@ -231,11 +250,34 @@ public final class LyricsView extends View {
         return -1;
     }
 
+    /** First line whose bottom reaches the viewport, including a partially visible tall line. */
+    private int firstVisible(float y) {
+        int lo = 0, hi = top.length;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (top[mid] + height[mid] < y) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         if (w != ow) layoutWidth = -1;
+        if (h != oh) fadeBottom.setShader(new LinearGradient(0, h - fadeHeight, 0, h,
+                0xFF000000, 0x00000000, Shader.TileMode.CLAMP));
         snap = true;
-        if (lyrics != null) current = lyrics.indexAt(time);
+        if (lyrics != null) {
+            current = lyrics.indexAt(time);
+            fill = words ? lyrics.wordFraction(current, time) : -1f;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(resumeCheck);
+        resumePending = false;
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -296,8 +338,9 @@ public final class LyricsView extends View {
                 scrollY += Math.abs(d) > h * 2 ? d : d * (1 - (float) Math.exp(-dt / 95.0));
                 animating = true;
             }
-        } else if (!animating) {
-            postInvalidateDelayed(MANUAL_MS);
+        } else if (!animating && !resumePending) {
+            // Only one wake-up, even when word timing keeps changing while the user reads.
+            resumePending = postDelayed(resumeCheck, MANUAL_MS + 1 - (now - lastTouch));
         }
 
         lastFrame = animating ? now : 0;
@@ -306,21 +349,19 @@ public final class LyricsView extends View {
         int layer = c.saveLayer(0, 0, w, h, null);
         c.save();
         c.translate(px, -scrollY);
-        for (int i = 0; i < lay.length; i++) {
+        for (int i = firstVisible(scrollY - 10); i < lay.length; i++) {
             float y = top[i];
-            if (y + height[i] < scrollY - 10 || y > scrollY + h + 10) continue;
+            if (y > scrollY + h + 10) break;
             boolean cur = i == current;
             // lines further from the current one step back, unless someone is reading through them
             float a = cur || manual || current < 0 ? 1f : Math.max(0.42f, 1.02f - 0.17f * Math.abs(i - current));
             int alpha = Math.round(255 * a);
-            Lyrics.Line line = lyrics.lines.get(i);
             c.save();
             c.translate(0, y);
             c.save();
             if (cur) c.scale(1.06f, 1.06f, layoutWidth / 2f, lay[i].getHeight() / 2f);
-            float frac = cur && words ? WordLyrics.fraction(line, time) : -1f;
-            if (cur && frac >= 0) {
-                drawFilled(c, lay[i], main, frac);
+            if (cur && fill >= 0) {
+                drawFilled(c, lay[i], main, fill);
             } else {
                 main.setColor(cur ? Ui.ACCENT_TEXT : Ui.alpha(Ui.TEXT2, alpha));
                 main.setFakeBoldText(cur);
@@ -349,16 +390,12 @@ public final class LyricsView extends View {
         c.restore();
 
         // soft fade at the top and bottom edges, whatever is behind
-        float f = Ui.dp(getContext(), 36);
-        fade.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-        fade.setShader(new LinearGradient(0, 0, 0, f, 0x00000000, 0xFF000000, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, f, fade);
-        fade.setShader(new LinearGradient(0, h - f, 0, h, 0xFF000000, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawRect(0, h - f, w, h, fade);
+        c.drawRect(0, 0, w, fadeHeight, fadeTop);
+        c.drawRect(0, h - fadeHeight, w, h, fadeBottom);
         c.restoreToCount(layer);
 
-        if (animating || (current >= 0 && words && current < lyrics.lines.size() && lyrics.lines.get(current).wt != null))
-            postInvalidateOnAnimation();
+        // Word filling advances only in setTime(). Only scrolling needs another display frame.
+        if (animating) postInvalidateOnAnimation();
     }
 
     /** Draws a layout with the first frac of its characters in the main colour and the rest in white. */

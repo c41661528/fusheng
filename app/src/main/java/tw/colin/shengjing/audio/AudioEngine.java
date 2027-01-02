@@ -50,7 +50,8 @@ public final class AudioEngine {
     private final Listener listener;
     private final Object lock = new Object();
 
-    private Worker worker;
+    private volatile Worker worker;       // selected song, also read by the analyzer
+    private Worker decoding;              // actual owner of the decoder, guarded by lock
     private volatile float volume = 1f;
 
     public AudioEngine(Context ctx, Listener l) {
@@ -60,21 +61,23 @@ public final class AudioEngine {
 
     /** Starts decoding uri from startMs. Any previous song is stopped first. */
     public void open(Uri uri, long startMs, boolean play) {
-        close();
         Worker w = new Worker(uri, startMs * 1000L, play);
-        synchronized (lock) {
-            worker = w;
-        }
+        select(w);
         w.start();
     }
 
     public void close() {
-        Worker w;
+        select(null);
+    }
+
+    private void select(Worker next) {
+        Worker old;
         synchronized (lock) {
-            w = worker;
-            worker = null;
+            old = worker;
+            if (old != null) old.stop = true;
+            worker = next;
         }
-        if (w != null) w.shutdown();
+        if (old != null) old.interrupt();
     }
 
     public boolean isOpen() {
@@ -181,7 +184,7 @@ public final class AudioEngine {
             AudioTrack t = track;
             if (t != null) {
                 try {
-                    if (p && !ended) t.play();
+                    if (p && !ended && !stop) t.play();
                     else t.pause();
                 } catch (IllegalStateException ignored) {
                 }
@@ -225,24 +228,43 @@ public final class AudioEngine {
             return baseFrame + d;
         }
 
-        void shutdown() {
-            stop = true;
-            synchronized (this) {
-                notifyAll();
+        @Override
+        public void run() {
+            // Codec teardown can stall for hundreds of ms. Wait on the incoming decoder
+            // instead of the UI thread. Rapid skips all wait for the actual owner, never
+            // for another waiter that can itself be cancelled.
+            Worker previous;
+            synchronized (lock) {
+                if (worker != this) return;
+                previous = decoding;
             }
-            interrupt();
+            if (previous != null) {
+                try {
+                    previous.join(1500);
+                } catch (InterruptedException cancelled) {
+                    return;
+                }
+                if (previous.isAlive()) previous.setPlaying(false);  // silence a stuck decoder before takeover
+            }
+            synchronized (lock) {
+                if (worker != this) return;
+                decoding = this;
+            }
             try {
-                join(1500);
-            } catch (InterruptedException ignored) {
+                playSong();
+            } finally {
+                synchronized (lock) {
+                    if (decoding == this) decoding = null;
+                }
             }
         }
 
-        @Override
-        public void run() {
+        private void playSong() {
             MediaExtractor ex = new MediaExtractor();
             MediaCodec codec = null;
             try {
                 ex.setDataSource(ctx, uri, null);
+                if (stop) return;
                 int ti = -1;
                 MediaFormat mf = null;
                 for (int i = 0; i < ex.getTrackCount(); i++) {
@@ -278,6 +300,7 @@ public final class AudioEngine {
                 }
                 if (!configured) codec.configure(mf, null, null, 0);
                 codec.start();
+                if (stop) return;
                 fmt = f;
                 decode(ex, codec, f, mf);
             } catch (final Exception e) {
@@ -292,14 +315,7 @@ public final class AudioEngine {
                     });
                 }
             } finally {
-                try {
-                    if (codec != null) {
-                        codec.stop();
-                        codec.release();
-                    }
-                } catch (Exception ignored) {
-                }
-                ex.release();
+                // Silence queued audio before any potentially slow codec teardown.
                 AudioTrack t = track;
                 track = null;
                 if (t != null) {
@@ -308,8 +324,30 @@ public final class AudioEngine {
                         t.flush();
                     } catch (Exception ignored) {
                     }
-                    t.release();
+                    try {
+                        t.release();
+                    } catch (Exception ignored) {
+                    }
                 }
+                if (codec != null) {
+                    try {
+                        codec.stop();
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        codec.release();
+                    } catch (Exception ignored) {
+                    }
+                }
+                ex.release();
+            }
+        }
+
+        // A vendor codec can outlive the join timeout. Do not let a late response
+        // overwrite the next song's samples or reset its position.
+        private void resetRing() {
+            synchronized (ring) {
+                if (!stop) ring.reset(baseFrame);
             }
         }
 
@@ -361,6 +399,7 @@ public final class AudioEngine {
                     }
                 }
                 int oi = codec.dequeueOutputBuffer(info, 5000);
+                if (stop) return;
                 if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat of = codec.getOutputFormat();
                     channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
@@ -373,7 +412,7 @@ public final class AudioEngine {
                         rate = newRate;
                         makeTrack(Math.min(2, channels));
                         baseFrame = us * rate / 1000000L;
-                        ring.reset(baseFrame);
+                        resetRing();
                     }
                     f.rate = rate;
                     f.channels = channels;
@@ -411,18 +450,22 @@ public final class AudioEngine {
                             skip = (int) ((discardUntilUs - info.presentationTimeUs) * rate / 1000000L);
                         if (skip < frames) discardUntilUs = -1;
                     }
-                    if (stereo.length < frames * 2) stereo = new float[frames * 2];
-                    PcmConvert.toStereo(ob, encoding, channels, frames, stereo, 0);
                     int keep = frames - skip;
                     if (keep > 0) {
-                        ring.write(stereo, skip, keep);
+                        if (skip > 0) ob.position(info.offset + skip * channels * PcmConvert.bytesPerSample(encoding));
+                        if (stereo.length < keep * 2) stereo = new float[keep * 2];
+                        PcmConvert.toStereo(ob, encoding, channels, keep, stereo, 0);
+                        synchronized (ring) {
+                            if (stop) return;
+                            ring.write(stereo, 0, keep);
+                        }
                         int tc = track.getChannelCount();
                         if (tc == 1) {
                             if (out.length < keep) out = new float[keep];
-                            for (int i = 0; i < keep; i++) out[i] = stereo[(skip + i) * 2];
+                            for (int i = 0; i < keep; i++) out[i] = stereo[i * 2];
                             writeAll(out, 0, keep);
                         } else {
-                            writeAll(stereo, skip * 2, keep * 2);
+                            writeAll(stereo, 0, keep * 2);
                         }
                         writtenSinceBase += keep;
                     }
@@ -452,7 +495,7 @@ public final class AudioEngine {
             if (t != null) makeTrack(t.getChannelCount());
             writtenSinceBase = 0;
             baseFrame = rate > 0 ? us * rate / 1000000L : 0;
-            ring.reset(baseFrame);
+            resetRing();
             epoch++;
             if (flushCodec && pendingSeekUs < 0) seekTargetUs = -1;
         }
@@ -488,7 +531,7 @@ public final class AudioEngine {
             headBase = 0;
             writtenSinceBase = 0;
             track = t;
-            if (playing) t.play();
+            if (playing && !stop) t.play();
         }
 
         /** Non-blocking writes so pause / seek / stop stay responsive. */

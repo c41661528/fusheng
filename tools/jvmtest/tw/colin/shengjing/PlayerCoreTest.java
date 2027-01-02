@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.Charset;
+import java.util.Arrays;
+import java.util.Random;
 
 import tw.colin.floatlyrics.core.SongMatcher;
 import tw.colin.floatlyrics.core.TrackInfo;
@@ -46,8 +48,10 @@ public final class PlayerCoreTest {
         stereo();
         polar();
         ring();
+        ringWindows();
         timeline();
         convert();
+        stereoBuffers();
         headers();
         tags();
         names();
@@ -682,6 +686,43 @@ public final class PlayerCoreTest {
         near(2, out[4], 0, "frame 102 after the gap");
     }
 
+    /** Compare wrapped, oversized and offset writes against an unbounded copy of the stream. */
+    static void ringWindows() {
+        Random random = new Random(2751);
+        for (int cap : new int[]{1, 7, 32, 257}) {
+            PcmRing ring = new PcmRing(cap);
+            float[] stream = new float[16 * 3 * cap * 2];
+            for (int i = 0; i < stream.length; i++) stream[i] = random.nextFloat() * 2 - 1;
+            for (long base : new long[]{0, (1L << 35) + 17}) {
+                ring.reset(base);
+                int end = 0;
+                for (int i = 0; i < 16; i++) {
+                    int count = random.nextInt(3 * cap + 1);
+                    ring.write(stream, end, count);
+                    end += count;
+                    int oldest = Math.max(0, end - cap);
+                    int n = i % 3 == 0 ? cap : random.nextInt(cap * 2 + 1);
+                    int from = end - n - (i % 3 == 0 ? 0 : random.nextInt(cap + 2) - 1);
+                    float[] expected = new float[2 * n + 2];
+                    Arrays.fill(expected, Float.NaN);
+                    float[] actual = expected.clone();
+                    int missing = 0;
+                    if (from + n > end) missing = -1;
+                    else for (int k = 0; k < n; k++) {
+                        int frame = from + k;
+                        if (frame < oldest) missing++;
+                        expected[k * 2] = frame < oldest ? 0 : stream[frame * 2];
+                        expected[k * 2 + 1] = frame < oldest ? 0 : stream[frame * 2 + 1];
+                    }
+                    int result = ring.read(base + from, n, actual);
+                    check(ring.start() == base + oldest && ring.end() == base + end
+                                    && result == missing && Arrays.equals(expected, actual),
+                            "ring capacity " + cap + " base " + base + " write " + i);
+                }
+            }
+        }
+    }
+
     static void timeline() {
         CorrTimeline t = new CorrTimeline(60000);    // 100 ms per cell
         eq(0, t.cellAt(0), "cell 0");
@@ -729,6 +770,44 @@ public final class PlayerCoreTest {
         near(-0.25, o6[1], 0, "5.1 keeps front R");
         eq(0, bb.remaining(), "5.1 frame consumed whole");
         eq(10, PcmConvert.frames(60, PcmConvert.PCM_24_PACKED, 2), "frames of 24-bit stereo");
+    }
+
+    /** Real decoders may return an unaligned direct buffer with a nonzero starting position. */
+    static void stereoBuffers() {
+        Random random = new Random(9610);
+        for (int enc : new int[]{PcmConvert.PCM_16, PcmConvert.PCM_FLOAT}) {
+            for (boolean direct : new boolean[]{false, true}) {
+                ByteBuffer src = direct ? ByteBuffer.allocateDirect(4096) : ByteBuffer.allocate(4096);
+                for (int i = 0; i < 32; i++) {
+                    int off = random.nextInt(8), start = 1 + random.nextInt(16);
+                    int n = i == 0 ? 0 : random.nextInt(500);
+                    float[] expected = new float[(off + n + 1) * 2];
+                    Arrays.fill(expected, Float.NaN);
+                    float[] actual = expected.clone();
+                    src.clear();
+                    src.order(ByteOrder.LITTLE_ENDIAN);
+                    src.position(start);
+                    for (int k = 0; k < n * 2; k++) {
+                        if (enc == PcmConvert.PCM_FLOAT) {
+                            float sample = random.nextFloat() * 2 - 1;
+                            src.putFloat(sample);
+                            expected[off * 2 + k] = sample;
+                        } else {
+                            short sample = (short) random.nextInt();
+                            src.putShort(sample);
+                            expected[off * 2 + k] = sample / 32768f;
+                        }
+                    }
+                    int end = src.position();
+                    src.limit(end + 1);
+                    src.position(start);
+                    src.order(ByteOrder.BIG_ENDIAN);
+                    PcmConvert.toStereo(src, enc, 2, n, actual, off);
+                    check(src.position() == end && src.limit() == end + 1 && Arrays.equals(expected, actual),
+                            "stereo PCM " + enc + " direct " + direct + " offset " + off + " start " + start);
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- byte builders

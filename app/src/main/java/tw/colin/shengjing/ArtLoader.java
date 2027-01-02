@@ -12,7 +12,8 @@ import android.util.LruCache;
 import android.util.Size;
 import android.widget.ImageView;
 
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -31,7 +32,8 @@ final class ArtLoader {
     private final LruCache<Long, Bitmap> cache;
     /** Songs without a picture: don't open the file again on every scroll. Main thread only. */
     private final Set<Long> none = new HashSet<Long>();
-    private final Set<Long> loading = Collections.synchronizedSet(new HashSet<Long>());
+    /** Only the main thread binds/recycles views and publishes results. One decode per song and size. */
+    private final HashMap<Long, Request> loading = new HashMap<Long, Request>();
     private final ThreadPoolExecutor exec;
 
     ArtLoader(Context c) {
@@ -65,62 +67,93 @@ final class ArtLoader {
 
     /** After a rescan: covers may have changed. */
     void forget() {
+        // A decode already running must not put stale artwork back after a rescan.
+        loading.clear();
+        exec.getQueue().clear();
         cache.evictAll();
         none.clear();
     }
 
     void shutdown() {
+        loading.clear();
         exec.shutdownNow();
     }
 
     /** Shows the song's cover in iv, now or when it is loaded; a placeholder until then. */
     void bind(final ImageView iv, final Song s, final int size) {
         final Long key = key(s, size);
-        boolean same = key.equals(iv.getTag()) && iv.getDrawable() != null;
-        Bitmap b = cache.get(key);
-        if (b != null) {
-            if (same && iv.getDrawable() instanceof BitmapDrawable && ((BitmapDrawable) iv.getDrawable()).getBitmap() == b) return;
+        Object previous = iv.getTag();
+        boolean same = key.equals(previous);
+        if (!same) {
+            Request old = loading.get(previous);
+            // Don't accumulate an unbounded backlog while flinging. If a decode already
+            // started, it can still be shared when the user scrolls back to this row.
+            if (old != null && old.targets.remove(iv) && old.targets.isEmpty() && exec.remove(old))
+                loading.remove(previous);
             iv.setTag(key);
-            iv.animate().cancel();
-            iv.setAlpha(1f);
+        }
+        Bitmap b = cache.get(key);
+        if (b != null && same && iv.getDrawable() instanceof BitmapDrawable
+                && ((BitmapDrawable) iv.getDrawable()).getBitmap() == b) return;
+        Request pending = loading.get(key);
+        if (same && b == null && pending != null && pending.targets.contains(iv)) return;
+        iv.animate().cancel();
+        iv.setAlpha(1f);
+        if (b != null) {
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setImageBitmap(b);
             return;
         }
-        if (same && (none.contains(s.id) || loading.contains(key))) return;
-        iv.setTag(key);
-        iv.animate().cancel();
-        iv.setAlpha(1f);
-        iv.setScaleType(ImageView.ScaleType.FIT_XY);
-        iv.setImageDrawable(new Placeholder(ctx));
+        if (!(iv.getDrawable() instanceof Placeholder)) {
+            iv.setScaleType(ImageView.ScaleType.FIT_XY);
+            iv.setImageDrawable(new Placeholder(ctx));
+        }
         if (none.contains(s.id) || exec.isShutdown()) return;
-        loading.add(key);
-        exec.execute(new Runnable() {
-            @Override
-            public void run() {
-                if (!key.equals(iv.getTag())) {             // scrolled away meanwhile
+        if (pending != null) {
+            pending.targets.add(iv);
+            return;
+        }
+        Request request = new Request(key, s, size);
+        request.targets.add(iv);
+        loading.put(key, request);
+        exec.execute(request);
+    }
+
+    private final class Request implements Runnable {
+        final Long key;
+        final Song song;
+        final int size;
+        final ArrayList<ImageView> targets = new ArrayList<ImageView>(1);
+
+        Request(Long key, Song song, int size) {
+            this.key = key;
+            this.song = song;
+            this.size = size;
+        }
+
+        @Override
+        public void run() {
+            final Bitmap res = load(song, Ui.dp(ctx, size == LARGE ? 180 : 56));
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (loading.get(key) != Request.this) return;
                     loading.remove(key);
-                    return;
-                }
-                final Bitmap res = load(s, Ui.dp(ctx, size == LARGE ? 180 : 56));
-                main.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        loading.remove(key);
-                        if (res == null) {
-                            none.add(s.id);
-                            return;
-                        }
-                        cache.put(key, res);
-                        if (!key.equals(iv.getTag())) return;
+                    if (res == null) {
+                        none.add(song.id);
+                        return;
+                    }
+                    cache.put(key, res);
+                    for (ImageView iv : targets) {
+                        if (!key.equals(iv.getTag())) continue;
                         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         iv.setImageBitmap(res);
                         iv.setAlpha(0.2f);
                         iv.animate().alpha(1f).setDuration(160);
                     }
-                });
-            }
-        });
+                }
+            });
+        }
     }
 
     private Bitmap load(Song s, int px) {

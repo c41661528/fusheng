@@ -1,5 +1,7 @@
 package tw.colin.shengjing.audio;
 
+import java.util.Arrays;
+
 /**
  * The most recent decoded stereo frames, addressed by their frame number in the song, so the analysis
  * can read exactly what the speaker is playing now. Thread-safe.
@@ -33,12 +35,15 @@ public final class PcmRing {
     }
 
     public synchronized void write(float[] lr, int frameOff, int frames) {
-        for (int i = 0; i < frames; i++) {
-            int p = (int) ((end % cap) * 2);
-            buf[p] = lr[(frameOff + i) * 2];
-            buf[p + 1] = lr[(frameOff + i) * 2 + 1];
-            end++;
-        }
+        if (frames <= 0) return;
+        // An oversized write only leaves its tail. Copy at most two spans under the lock.
+        int n = Math.min(frames, cap);
+        int skip = frames - n;
+        int pos = (int) ((end + skip) % cap);
+        int first = Math.min(n, cap - pos);
+        System.arraycopy(lr, (frameOff + skip) * 2, buf, pos * 2, first * 2);
+        if (first < n) System.arraycopy(lr, (frameOff + skip + first) * 2, buf, 0, (n - first) * 2);
+        end += frames;
         if (end - start > cap) start = end - cap;
     }
 
@@ -48,17 +53,14 @@ public final class PcmRing {
      */
     public synchronized int read(long from, int frames, float[] out) {
         if (from + frames > end) return -1;
-        int missing = 0;
-        for (int i = 0; i < frames; i++) {
-            long f = from + i;
-            if (f < start) {
-                out[i * 2] = out[i * 2 + 1] = 0;
-                missing++;
-                continue;
-            }
-            int p = (int) ((f % cap) * 2);
-            out[i * 2] = buf[p];
-            out[i * 2 + 1] = buf[p + 1];
+        int missing = (int) Math.min(frames, Math.max(0L, start - from));
+        if (missing > 0) Arrays.fill(out, 0, missing * 2, 0f);
+        int n = frames - missing;
+        if (n > 0) {
+            int pos = (int) ((from + missing) % cap);
+            int first = Math.min(n, cap - pos);
+            System.arraycopy(buf, pos * 2, out, missing * 2, first * 2);
+            if (first < n) System.arraycopy(buf, 0, out, (missing + first) * 2, (n - first) * 2);
         }
         return missing;
     }

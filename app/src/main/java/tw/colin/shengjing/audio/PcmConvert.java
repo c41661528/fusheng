@@ -28,7 +28,17 @@ public final class PcmConvert {
     /** Converts {@code frames} frames from src (position..) into out[outFrame*2...]; src position is advanced. */
     public static void toStereo(ByteBuffer src, int enc, int channels, int frames, float[] out, int outFrame) {
         src.order(ByteOrder.LITTLE_ENDIAN);
-        int bps = bytesPerSample(enc);
+        // Most decoder output is already interleaved stereo. Keep the inner loop contiguous
+        // and avoid both per-sample format checks and temporary buffer views.
+        if (channels == 2 && (enc == PCM_FLOAT || enc == PCM_16)) {
+            int start = outFrame * 2, end = start + frames * 2;
+            if (enc == PCM_FLOAT) {
+                for (int i = start; i < end; i++) out[i] = src.getFloat();
+            } else {
+                for (int i = start; i < end; i++) out[i] = src.getShort() / 32768f;
+            }
+            return;
+        }
         int ch = Math.max(1, channels);
         for (int i = 0; i < frames; i++) {
             float l = 0, r = 0;
@@ -41,7 +51,6 @@ public final class PcmConvert {
             out[(outFrame + i) * 2] = l;
             out[(outFrame + i) * 2 + 1] = r;
         }
-        if (bps == 0) throw new IllegalStateException();
     }
 
     private static float sample(ByteBuffer b, int enc) {

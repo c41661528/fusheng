@@ -45,6 +45,7 @@ final class AnalysisPage extends LinearLayout {
     private final float[] stripValues = new float[CorrTimeline.CELLS];
     private long lastSlow;
     private long lastSnapSeq = -1;
+    private int rangeRate = -1;
 
     AnalysisPage(MainActivity host, Pager pager) {
         super(host);
@@ -344,7 +345,10 @@ final class AnalysisPage extends LinearLayout {
             lastSnapSeq = s.seq;
             if (s.spectrum != null) {
                 spectrum.setData(s.spectrum, s.rate);
-                Ui.setText(specRange, "0 – " + AudioFileInfo.rateText(s.rate / 2).replace(" kHz", "") + " kHz");
+                if (rangeRate != s.rate) {
+                    rangeRate = s.rate;
+                    Ui.setText(specRange, "0 – " + AudioFileInfo.rateText(s.rate / 2).replace(" kHz", "") + " kHz");
+                }
             }
             if (field && phaseTabs.selected() == 0) {
                 gonio.setBins(s.polar, svc.isPlaying() ? "等待聲音…" : "播放時顯示");
@@ -377,6 +381,11 @@ final class AnalysisPage extends LinearLayout {
         lastSlow = System.currentTimeMillis();
         PlayerService svc = host.svc;
         if (svc == null) return;
+        // Switching tabs forces an immediate refresh, so periodic ticks need only the visible half.
+        if (!force && tabs.selected() == TAB_SPECTRUM) {
+            refreshRate();
+            return;
+        }
         long dur = svc.duration();
         Ui.setText(stripEnd, Ui.time(dur));
         CorrTimeline tl = activeTimeline();
@@ -413,7 +422,7 @@ final class AnalysisPage extends LinearLayout {
                 Ui.setText(levels, "");
             }
         }
-        refreshRate();
+        if (force || tabs.selected() == TAB_SPECTRUM) refreshRate();
     }
 
     private void refreshRate() {

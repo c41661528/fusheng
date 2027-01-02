@@ -282,9 +282,16 @@ public final class Ui {
     }
 
     public static String time(long ms) {
-        if (ms < 0) ms = 0;
-        long s = ms / 1000;
-        if (s >= 3600) return String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
-        return String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60);
+        long s = Math.max(0, ms) / 1000;
+        long m = s / 60;
+        StringBuilder out = new StringBuilder(8);
+        if (m >= 60) {
+            out.append(m / 60).append(':');
+            m %= 60;
+            if (m < 10) out.append('0');
+        }
+        out.append(m).append(':');
+        if (s % 60 < 10) out.append('0');
+        return out.append(s % 60).toString();
     }
 }

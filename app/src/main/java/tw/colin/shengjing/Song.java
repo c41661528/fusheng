@@ -2,12 +2,15 @@ package tw.colin.shengjing;
 
 import android.net.Uri;
 
+import java.util.Locale;
+
 /** One audio file from the device's media library. */
 public final class Song {
     public final long id;
     public final Uri uri;
     public final String title, artist, album, path, mime, fileName, folder;
     public final long durationMs, dateAdded, size;
+    private final String lowerTitle, lowerArtist, lowerAlbum, lowerFile;
     /** MediaStore album id (-1 unknown), track number (disc × 1000 + track), and the full folder path. */
     public long albumId = -1;
     public int track;
@@ -31,6 +34,16 @@ public final class Song {
         this.durationMs = durationMs;
         this.dateAdded = dateAdded;
         this.size = size;
+        // Fold immutable metadata once during the background scan, not on every keystroke.
+        lowerTitle = this.title.toLowerCase(Locale.ROOT);
+        lowerArtist = this.artist.toLowerCase(Locale.ROOT);
+        lowerAlbum = this.album.toLowerCase(Locale.ROOT);
+        lowerFile = this.fileName.toLowerCase(Locale.ROOT);
+    }
+
+    boolean matchesLower(String query) {
+        return lowerTitle.contains(query) || lowerArtist.contains(query)
+                || lowerAlbum.contains(query) || lowerFile.contains(query);
     }
 
     /** Second line in lists: the artist, or the file name when the file has no artist tag. */
@@ -40,7 +53,7 @@ public final class Song {
 
     /** Short format name from the file extension / MIME type, e.g. FLAC. */
     public String formatBadge() {
-        String n = fileName.toLowerCase(java.util.Locale.ROOT);
+        String n = lowerFile;
         int dot = n.lastIndexOf('.');
         String ext = dot >= 0 ? n.substring(dot + 1) : "";
         switch (ext) {

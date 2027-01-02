@@ -113,19 +113,21 @@ public final class WholeSongAnalyzer {
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) done = true;
                     ByteBuffer ob = codec.getOutputBuffer(oi);
                     if (ob != null && info.size > 0) {
-                        ob.position(info.offset);
-                        ob.limit(info.offset + info.size);
                         int frames = PcmConvert.frames(info.size, enc, channels);
-                        if (buf.length < frames * 2) buf = new float[frames * 2];
-                        PcmConvert.toStereo(ob, enc, channels, frames, buf, 0);
                         long t0 = info.presentationTimeUs;
                         int a = 0, b = frames;
                         if (t0 < startUs) a = (int) Math.min(frames, (startUs - t0) * rate / 1000000L);
                         long tEnd = t0 + frames * 1000000L / rate;
                         if (tEnd > endUs) b = (int) Math.max(a, (endUs - t0) * rate / 1000000L);
                         if (b > a) {
-                            acc.addFrames(buf, a, b - a);
-                            StereoMath.addPolar(buf, a, b - a, r.polar);
+                            // Seeking to a sync point can return many frames before the slice.
+                            // Only convert the part of this buffer used by the current cell.
+                            ob.position(info.offset + a * channels * PcmConvert.bytesPerSample(enc));
+                            ob.limit(info.offset + info.size);
+                            if (buf.length < frames * 2) buf = new float[frames * 2];
+                            PcmConvert.toStereo(ob, enc, channels, b - a, buf, 0);
+                            acc.addFrames(buf, 0, b - a);
+                            StereoMath.addPolar(buf, 0, b - a, r.polar);
                         }
                         if (tEnd >= endUs) done = true;
                     }

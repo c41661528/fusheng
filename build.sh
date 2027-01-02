@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds a signed APK without Gradle, the same way as FloatLyrics:
 #   aapt2 (compile+link) -> javac -> dx (dalvik-exchange) -> zipalign -> apksigner
+# Set D8 to the Android Build Tools executable to use D8 instead of dx.
 # Tools: aapt2 (Apktool's prebuilt) with Apktool's framework-res as the resource table,
 # an API 35 android.jar (or Robolectric's android-all 15 jar) for javac,
 # dalvik-exchange / zipalign / apksigner from the Ubuntu packages, JDK 17+.
@@ -50,7 +51,12 @@ fi
 grep -v -e '^Picked up' -e 'UnsupportedAppUsage' -e 'android.compat.annotation' "$OUT/javac.log" || true
 
 echo "[4/7] dex"
-"$DX" --dex --min-sdk-version=$MIN_SDK --output="$OUT/dex/classes.dex" "$OUT/classes"
+if [[ -n ${D8:-} ]]; then
+    jar cf "$OUT/d8-input.jar" -C "$OUT/classes" .
+    "$D8" --min-api "$MIN_SDK" --lib "$FRAMEWORK_RES" --output "$OUT/dex" "$OUT/d8-input.jar"
+else
+    "$DX" --dex --min-sdk-version=$MIN_SDK --output="$OUT/dex/classes.dex" "$OUT/classes"
+fi
 
 echo "[5/7] package + zipalign"
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
@@ -68,7 +74,7 @@ javac --release 11 -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/test" \
     $(find app/src/main/java/tw/colin/floatlyrics/core app/src/main/java/tw/colin/shengjing/analysis/{Fft,Spectrum,StereoMath,CorrTimeline}.java \
       app/src/main/java/tw/colin/shengjing/{NaturalOrder,WidgetColors,PresenceInfo,CoverFinder,CoverUpload}.java \
       app/src/main/java/tw/colin/shengjing/audio/{PcmRing,PcmConvert}.java app/src/main/java/tw/colin/shengjing/meta -name '*.java') \
-    tools/jvmtest/tw/colin/floatlyrics/core/CoreTest.java tools/jvmtest/tw/colin/shengjing/PlayerCoreTest.java 2>&1 | grep -v '^Picked up' || true
+    tools/jvmtest/tw/colin/floatlyrics/core/CoreTest.java tools/jvmtest/tw/colin/shengjing/PlayerCoreTest.java
 java -cp "$OUT/test:$ANDROID_JAR" tw.colin.floatlyrics.core.CoreTest "$SRC/assets/s2tw.txt" 2>&1 | grep -v '^Picked up'
 java -cp "$OUT/test:$ANDROID_JAR" tw.colin.shengjing.PlayerCoreTest 2>&1 | grep -v '^Picked up'
 echo "OK -> $OUT/$APK_NAME-$VERSION_NAME.apk"

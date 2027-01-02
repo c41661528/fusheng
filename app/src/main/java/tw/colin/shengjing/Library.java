@@ -252,9 +252,7 @@ public final class Library {
 
     public static boolean matches(Song s, String q) {
         if (q == null || q.isEmpty()) return true;
-        String l = q.toLowerCase(Locale.ROOT);
-        return s.title.toLowerCase(Locale.ROOT).contains(l) || s.artist.toLowerCase(Locale.ROOT).contains(l)
-                || s.album.toLowerCase(Locale.ROOT).contains(l) || s.fileName.toLowerCase(Locale.ROOT).contains(l);
+        return s.matchesLower(q.toLowerCase(Locale.ROOT));
     }
 
     public static boolean canRead(Context ctx) {

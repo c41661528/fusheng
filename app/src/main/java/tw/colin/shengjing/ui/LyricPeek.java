@@ -13,7 +13,6 @@ import android.view.View;
 import java.util.List;
 
 import tw.colin.floatlyrics.core.Lyrics;
-import tw.colin.floatlyrics.core.WordLyrics;
 
 /**
  * The line being sung, under the cover: up to two rows, filled word by word when there is word timing, with its
@@ -28,6 +27,7 @@ public final class LyricPeek extends View {
     private int current = -2, laidFor = -3, laidWidth;
     private StaticLayout big, small;
     private long time, changedAt;
+    private float fill = -1f;
 
     public LyricPeek(Context c) {
         super(c);
@@ -44,6 +44,7 @@ public final class LyricPeek extends View {
         lyrics = l;
         this.showTrans = showTrans;
         this.words = words;
+        fill = words && l != null ? l.wordFraction(current, time) : -1f;
         this.message = message == null ? "" : message;
         invalidate();
     }
@@ -52,12 +53,12 @@ public final class LyricPeek extends View {
         time = t;
         if (lyrics == null || lyrics.lines.isEmpty()) return;
         int i = lyrics.indexAt(t);
-        boolean filling = words && i >= 0 && i < lyrics.lines.size() && lyrics.lines.get(i).wt != null;
-        if (i != current) {
-            if (current != -2) changedAt = SystemClock.uptimeMillis();
-            current = i;
-            invalidate();
-        } else if (filling) invalidate();
+        float nextFill = words ? lyrics.wordFraction(i, t) : -1f;
+        if (i == current && nextFill == fill) return;
+        if (i != current && current != -2) changedAt = SystemClock.uptimeMillis();
+        current = i;
+        fill = nextFill;
+        invalidate();
     }
 
     @Override
@@ -105,13 +106,11 @@ public final class LyricPeek extends View {
         c.save();
         c.translate(0, (1 - k) * Ui.dp(getContext(), 8));
         int alpha = Math.round(255 * k);
-        Lyrics.Line l = started ? lyrics.lines.get(current) : null;
-        float frac = started && words ? WordLyrics.fraction(l, time) : -1f;
-        if (frac >= 0 && k >= 1) {
-            LyricsView.drawFilled(c, big, main, frac);
+        if (fill >= 0 && k >= 1) {
+            LyricsView.drawFilled(c, big, main, fill);
         } else {
             main.setFakeBoldText(true);
-            main.setColor(Ui.alpha(!started ? Ui.TEXT2 : frac >= 0 ? Ui.TEXT : Ui.ACCENT_TEXT, alpha));
+            main.setColor(Ui.alpha(!started ? Ui.TEXT2 : fill >= 0 ? Ui.TEXT : Ui.ACCENT_TEXT, alpha));
             big.draw(c);
             main.setFakeBoldText(false);
         }

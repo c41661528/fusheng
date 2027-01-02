@@ -13,7 +13,7 @@ public final class SpectrumView extends View {
     public static final float MIN_DB = -100f;
     private final Paint grid = new Paint(), label = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG),
             fill = new Paint(Paint.ANTI_ALIAS_FLAG), bg = new Paint();
-    private float[] db, shown;
+    private float[] shown;
     private int rate = 48000;
     private final Path path = new Path(), area = new Path();
 
@@ -33,14 +33,20 @@ public final class SpectrumView extends View {
         if (shown == null || shown.length != db.length) shown = db.clone();
         else for (int i = 0; i < db.length; i++)                  // fast attack, slow release
             shown[i] = db[i] > shown[i] ? db[i] : shown[i] + (db[i] - shown[i]) * 0.35f;
-        this.db = db;
         this.rate = rate > 0 ? rate : 48000;
         invalidate();
     }
 
     public void clear() {
-        db = shown = null;
+        shown = null;
         invalidate();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        float top = Ui.dp(getContext(), 22);
+        fill.setShader(new LinearGradient(0, top, 0, h - top,
+                Ui.alpha(Ui.GRAPH, 0x99), Ui.alpha(Ui.GRAPH, 0x10), Shader.TileMode.CLAMP));
     }
 
     @Override
@@ -82,7 +88,6 @@ public final class SpectrumView extends View {
         }
         area.lineTo(right, bottom);
         area.close();
-        fill.setShader(new LinearGradient(0, top, 0, bottom, Ui.alpha(Ui.GRAPH, 0x99), Ui.alpha(Ui.GRAPH, 0x10), Shader.TileMode.CLAMP));
         c.drawPath(area, fill);
         c.drawPath(path, line);
     }

@@ -46,6 +46,7 @@ final class NowPage extends ViewGroup {
     private final ImageButton play, loop, shuffle;
 
     private boolean seeking;
+    private long displayedSecond = -1;
     private float p;                    // 0 = cover, 1 = lyrics
     private ValueAnimator anim;
     private long shownSong = -1;
@@ -155,7 +156,7 @@ final class NowPage extends ViewGroup {
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar s, int v, boolean user) {
-                if (user && NowPage.this.host.svc != null) pos.setText(Ui.time(NowPage.this.host.svc.duration() * v / 1000));
+                if (user && NowPage.this.host.svc != null) showPosition(NowPage.this.host.svc.duration() * v / 1000);
             }
 
             @Override
@@ -406,11 +407,18 @@ final class NowPage extends ViewGroup {
 
     // ------------------------------------------------------------------ content
 
+    private void showPosition(long ms) {
+        long second = Math.max(0, ms) / 1000;
+        if (second == displayedSecond) return;
+        displayedSecond = second;
+        Ui.setText(pos, Ui.time(ms));
+    }
+
     void tick(long position, long duration, long lyricTime, boolean visible) {
         if (!seeking) {
             int v = duration > 0 ? (int) (position * 1000 / duration) : 0;
             if (seek.getProgress() != v) seek.setProgress(v);
-            Ui.setText(pos, Ui.time(position));
+            showPosition(position);
         }
         if (!visible) return;
         if (p > 0) lyrics.setTime(lyricTime);

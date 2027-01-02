@@ -18,6 +18,15 @@ public final class GoniometerView extends View {
             dot = new Paint(Paint.ANTI_ALIAS_FLAG), bg = new Paint();
     private final float[] radii = new float[StereoMath.POLAR_BINS];
     private final float[] shown = new float[StereoMath.POLAR_BINS];
+    private final float[] px = new float[StereoMath.POLAR_BINS], py = new float[StereoMath.POLAR_BINS];
+    private static final float[] SIN = new float[StereoMath.POLAR_BINS], COS = new float[StereoMath.POLAR_BINS];
+    static {
+        for (int i = 0; i < SIN.length; i++) {
+            double a = 2 * Math.PI * i / SIN.length;
+            SIN[i] = (float) Math.sin(a);
+            COS[i] = (float) Math.cos(a);
+        }
+    }
     private double[] bins;
     private boolean normalise = true;
     private float zoom = 2f;
@@ -80,12 +89,10 @@ public final class GoniometerView extends View {
         for (int i = 0; i < n; i++)
             shown[i] = 0.25f * radii[(i + n - 1) % n] + 0.5f * radii[i] + 0.25f * radii[(i + 1) % n];
         path.reset();
-        float[] px = new float[n], py = new float[n];
         for (int i = 0; i < n; i++) {
-            double a = 2 * Math.PI * i / n;
             float r = Math.max(R * 0.02f, shown[i] * R);
-            px[i] = cx + (float) Math.sin(a) * r;
-            py[i] = cy - (float) Math.cos(a) * r;
+            px[i] = cx + SIN[i] * r;
+            py[i] = cy - COS[i] * r;
         }
         path.moveTo(px[0], py[0]);
         for (int i = 0; i < n; i++) {       // Catmull-Rom through the points
