@@ -43,7 +43,7 @@ final class NowPage extends ViewGroup {
     private final LinearLayout seekBox, buttons;
     final SeekBar seek;
     private final TextView pos, dur, quality;
-    private final ImageButton play, loop, shuffle;
+    private final ImageButton play, loop, shuffle, cast;
 
     private boolean seeking;
     private float p;                    // 0 = cover, 1 = lyrics
@@ -82,6 +82,16 @@ final class NowPage extends ViewGroup {
             }
         });
         bar.addView(more, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END | Gravity.CENTER_VERTICAL));
+        cast = Ui.iconButton(host, R.drawable.ic_cast, "投放到裝置", Ui.TEXT);
+        cast.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                CastSheet.show(NowPage.this.host);
+            }
+        });
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END | Gravity.CENTER_VERTICAL);
+        cp.rightMargin = dp(44);
+        bar.addView(cast, cp);
         addView(bar);
 
         cover = new CoverView(host, dp(16));
@@ -181,9 +191,10 @@ final class NowPage extends ViewGroup {
         quality = Ui.text(host, "", 12, Ui.ACCENT_PALE);
         quality.setGravity(Gravity.CENTER);
         quality.setSingleLine(true);
+        quality.setEllipsize(TextUtils.TruncateAt.END);
         quality.setOnClickListener(openInfo);
         times.addView(pos, Ui.lp(0, -2, 1));
-        times.addView(quality, Ui.lp(-2, -2));
+        times.addView(quality, Ui.lp(0, -2, 4));
         times.addView(dur, Ui.lp(0, -2, 1));
         seekBox.addView(times, Ui.lp(-1, -2));
         addView(seekBox);
@@ -434,7 +445,8 @@ final class NowPage extends ViewGroup {
                 q += " · " + AudioFileInfo.rateText(fi.sampleRate);
                 if (fi.bits > 0) q += " / " + fi.bits + " bit";
             }
-            Ui.setText(quality, q);
+            String to = svc.castName();
+            Ui.setText(quality, to == null ? q : "投放到 " + to + (svc.castConverted() ? " · 已轉檔" : ""));
             Ui.setText(dur, Ui.time(svc.duration()));
             // a new song's cover takes a moment to read: keep the old one until it's there, so nothing flashes
             if (svc.coverReady() || shownSong < 0) {
@@ -448,6 +460,9 @@ final class NowPage extends ViewGroup {
             quality.setText("");
             cover.set(null, false);
         }
+        boolean away = svc != null && svc.castName() != null;
+        cast.setImageTintList(ColorStateList.valueOf(away ? Ui.ACCENT_TEXT : Ui.TEXT));
+        cast.setContentDescription(away ? "正在投放到 " + svc.castName() : "投放到裝置");
         int mode = svc == null ? PlayerService.LOOP_OFF : svc.loopMode();
         loop.setImageResource(mode == PlayerService.LOOP_ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat);
         mark(loop, mode != PlayerService.LOOP_OFF, loopName(mode));

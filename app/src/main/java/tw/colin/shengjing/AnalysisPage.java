@@ -39,6 +39,7 @@ final class AnalysisPage extends LinearLayout {
     private TextView zoomBtn, normBtn, levels, stripStart, stripEnd, stripNote, wholeBtn, jumpBtn, specRange;
     private Ui.Stat sCorr, sSide, sBal, sMean, sMin, sNeg, rRate, rBits, rCh;
     private TextView rateNote;
+    private final TextView castNote;
     private CorrStripView strip;
     private SpectrumView spectrum;
     private SpectrogramView gram;
@@ -58,6 +59,11 @@ final class AnalysisPage extends LinearLayout {
         tabs.setSelectedColor(Ui.GRAPH_DIM);
         head.addView(tabs);
         addView(head, Ui.lp(-1, -2));
+
+        castNote = Ui.text(host, "投放時不顯示即時頻譜和聲場，整首抽樣分析照常可用", 12.5f, Ui.TEXT2);
+        castNote.setPadding(dp(20), 0, dp(20), dp(8));
+        castNote.setVisibility(GONE);
+        addView(castNote, Ui.lp(-1, -2));
 
         spectrumScroll = scroll(buildSpectrum());
         fieldScroll = scroll(buildField(pager));
@@ -347,7 +353,7 @@ final class AnalysisPage extends LinearLayout {
                 Ui.setText(specRange, "0 – " + AudioFileInfo.rateText(s.rate / 2).replace(" kHz", "") + " kHz");
             }
             if (field && phaseTabs.selected() == 0) {
-                gonio.setBins(s.polar, svc.isPlaying() ? "等待聲音…" : "播放時顯示");
+                gonio.setBins(s.polar, svc.castName() != null ? "投放時不顯示" : svc.isPlaying() ? "等待聲音…" : "播放時顯示");
                 showStereo(s.corr, s.side, s.balance);
                 showLevels(s.dbL, s.dbR);
             }
@@ -377,6 +383,12 @@ final class AnalysisPage extends LinearLayout {
         lastSlow = System.currentTimeMillis();
         PlayerService svc = host.svc;
         if (svc == null) return;
+        boolean away = svc.castName() != null;
+        if (away != (castNote.getVisibility() == VISIBLE)) {
+            castNote.setVisibility(away ? VISIBLE : GONE);
+            if (away) clearSpectrum();
+            lastSnapSeq = -1;
+        }
         long dur = svc.duration();
         Ui.setText(stripEnd, Ui.time(dur));
         CorrTimeline tl = activeTimeline();

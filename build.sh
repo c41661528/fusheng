@@ -9,8 +9,8 @@ cd "$(dirname "$0")"
 
 PKG=tw.colin.shengjing          # never change: it is what lets a new version install over the old one
 APK_NAME=${APK_NAME:-Florics}      # file name only; the name people see is app_name in res/values/strings.xml
-VERSION_CODE=${VERSION_CODE:-10}
-VERSION_NAME=${VERSION_NAME:-1.4.1}
+VERSION_CODE=${VERSION_CODE:-11}
+VERSION_NAME=${VERSION_NAME:-1.5.0}
 MIN_SDK=26
 TARGET_SDK=35
 
@@ -67,8 +67,9 @@ mkdir -p "$OUT/test"
 javac --release 11 -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/test" \
     $(find app/src/main/java/tw/colin/floatlyrics/core app/src/main/java/tw/colin/shengjing/analysis/{Fft,Spectrum,StereoMath,CorrTimeline}.java \
       app/src/main/java/tw/colin/shengjing/{NaturalOrder,WidgetColors,PresenceInfo,CoverFinder,CoverUpload}.java \
-      app/src/main/java/tw/colin/shengjing/audio/{PcmRing,PcmConvert}.java app/src/main/java/tw/colin/shengjing/meta -name '*.java') \
+      app/src/main/java/tw/colin/shengjing/audio/{PcmRing,PcmConvert}.java app/src/main/java/tw/colin/shengjing/{meta,cast} tools/fakedevice tools/jvmtest/tw/colin/shengjing/cast -name '*.java') \
     tools/jvmtest/tw/colin/floatlyrics/core/CoreTest.java tools/jvmtest/tw/colin/shengjing/PlayerCoreTest.java 2>&1 | grep -v '^Picked up' || true
 java -cp "$OUT/test:$ANDROID_JAR" tw.colin.floatlyrics.core.CoreTest "$SRC/assets/s2tw.txt" 2>&1 | grep -v '^Picked up'
 java -cp "$OUT/test:$ANDROID_JAR" tw.colin.shengjing.PlayerCoreTest 2>&1 | grep -v '^Picked up'
+java -cp "$OUT/test:$ANDROID_JAR" tw.colin.shengjing.cast.CastTest 2>&1 | grep -v '^Picked up'
 echo "OK -> $OUT/$APK_NAME-$VERSION_NAME.apk"

@@ -46,7 +46,7 @@ public final class Sheet {
 
     private final Activity a;
     private final Dialog dialog;
-    private final LinearLayout col;
+    private LinearLayout col;
     private final Frame frame;
     private boolean closing;
 
@@ -102,6 +102,34 @@ public final class Sheet {
         return this;
     }
 
+    /** A place for rows that change while the sheet is open; {@link #fill} puts them there. */
+    public LinearLayout part() {
+        LinearLayout p = new LinearLayout(a);
+        p.setOrientation(LinearLayout.VERTICAL);
+        col.addView(p, Ui.lp(-1, -2));
+        return p;
+    }
+
+    /** rows: adds them to this sheet as usual. */
+    public void fill(LinearLayout part, Runnable rows) {
+        LinearLayout all = col;
+        part.removeAllViews();
+        col = part;
+        rows.run();
+        col = all;
+    }
+
+    /** Called once, however the sheet is closed. */
+    public Sheet onClose(final Runnable r) {
+        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface d) {
+                r.run();
+            }
+        });
+        return this;
+    }
+
     public Sheet section(String s) {
         TextView t = Ui.text(a, s, 12.5f, Ui.TEXT2);
         t.setPadding(dp(22), dp(14), dp(22), dp(4));
@@ -146,10 +174,28 @@ public final class Sheet {
         return this;
     }
 
+    /** A row that does something and leaves the sheet open. */
+    public Sheet stay(int icon, String label, final Runnable run) {
+        LinearLayout r = row(icon, label, null);
+        r.setBackground(Ui.rowRipple());
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                run.run();
+            }
+        });
+        return this;
+    }
+
     /** One of several: a tick marks the chosen one. */
     public Sheet choice(String label, boolean on, final Runnable run) {
-        LinearLayout r = row(0, label, null);
-        ((TextView) ((LinearLayout) r.getChildAt(0)).getChildAt(0)).setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT);
+        return choice(0, label, null, on, run);
+    }
+
+    public Sheet choice(int icon, String label, String value, boolean on, final Runnable run) {
+        LinearLayout r = row(icon, label, value);
+        ((TextView) ((LinearLayout) r.getChildAt(icon == 0 ? 0 : 1)).getChildAt(0)).setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT);
+        if (on && icon != 0) ((ImageView) r.getChildAt(0)).setImageTintList(ColorStateList.valueOf(Ui.ACCENT_TEXT));
         if (on) {
             ImageView i = Ui.icon(a, R.drawable.ic_check, Ui.ACCENT_TEXT);
             i.setContentDescription("已選");

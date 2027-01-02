@@ -20,6 +20,7 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
+import android.media.VolumeProvider;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -31,6 +32,7 @@ import android.util.Size;
 import android.widget.Toast;
 
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -43,6 +45,8 @@ import tw.colin.shengjing.analysis.LiveAnalyzer;
 import tw.colin.shengjing.analysis.WholeSongAnalyzer;
 import tw.colin.shengjing.audio.AudioEngine;
 import tw.colin.shengjing.audio.PcmConvert;
+import tw.colin.shengjing.cast.CastPlayer;
+import tw.colin.shengjing.cast.Renderer;
 import tw.colin.shengjing.meta.AudioFileInfo;
 import tw.colin.shengjing.meta.ByteSource;
 
@@ -113,6 +117,14 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     private boolean widgetShownPlaying;
     /** A tap on the widget that waits for the library to be read. */
     private String waiting;
+
+    /** The device that plays instead of this phone, or null. */
+    private Caster cast;
+    /** The device being connected to, or null. */
+    private Renderer joining;
+    private VolumeProvider castVolume;
+    /** How long a paused song keeps the phone awake for the device. */
+    private static final long CAST_IDLE_MS = 5 * 60 * 1000L;
 
     private WholeSongAnalyzer whole;
     private WholeSongAnalyzer.Result wholeResult;
@@ -186,6 +198,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         else if (ACT_PREV.equals(a)) prev();
         else if (ACT_CLOSE.equals(a)) {
             pause();
+            if (cast != null) leaveCast(position(), false);
             stopForegroundCompat(true);
             nm.cancel(NOTIF_ID);
         }
@@ -229,7 +242,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        if (!isPlaying()) {
+        if (cast != null ? !wantPlaying : !isPlaying()) {
             saveState();
             stopForegroundCompat(true);
             nm.cancel(NOTIF_ID);
@@ -245,6 +258,9 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         DiscordPresence.nothing();
         main.removeCallbacksAndMessages(null);
         if (whole != null) whole.cancel();
+        if (cast != null) cast.close(true);
+        cast = null;
+        joining = null;
         analyzer.shutdown();
         engine.close();
         abandonFocus();
@@ -378,11 +394,16 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         // the notification first: from Android 15 on only a foreground service or the app on screen gets the audio focus
         if (play) {
             goForeground();
-            wantPlaying = requestFocus();
+            wantPlaying = cast != null || requestFocus();
         }
-        engine.open(s.uri, posMs, wantPlaying);
-        if (wantPlaying) registerNoisy();
-        else if (play) stopForegroundCompat(false);
+        if (cast != null) {
+            cast.open(s, posMs, wantPlaying);
+            castAwake();
+        } else {
+            engine.open(s.uri, posMs, wantPlaying);
+            if (wantPlaying) registerNoisy();
+            else if (play) stopForegroundCompat(false);
+        }
         lyrics.load(s);
         loadSongDetails(s, songGen);
         updateSession();
@@ -393,7 +414,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     }
 
     public boolean isPlaying() {
-        return engine.isPlaying();
+        return cast != null ? wantPlaying : engine.isPlaying();
     }
 
     public boolean wantsPlaying() {
@@ -413,6 +434,14 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         boolean before = wantPlaying;
         wantPlaying = true;
         goForeground();                          // before asking for the focus, see start()
+        if (cast != null) {
+            cast.player.play();
+            castAwake();
+            updateSession();
+            updateNotification();
+            firePlayer();
+            return;
+        }
         if (!requestFocus()) {
             wantPlaying = before;
             if (!before) stopForegroundCompat(false);
@@ -435,11 +464,16 @@ public final class PlayerService extends Service implements AudioEngine.Listener
     private void pause(boolean hold) {
         wantPlaying = false;
         resumeOnFocus = false;
-        engine.pause();
-        unregisterNoisy();
+        if (cast != null) {
+            cast.player.pause();
+            castAwake();                         // stays in the foreground for a while, see there
+        } else {
+            engine.pause();
+            unregisterNoisy();
+        }
         saveState();
         updateSession();
-        if (!hold) stopForegroundCompat(false);
+        if (!hold && cast == null) stopForegroundCompat(false);
         updateNotification();
         firePlayer();
     }
@@ -448,8 +482,13 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         if (queue.isEmpty()) return;
         int loop = loopMode();
         if (!user && loop == LOOP_ONE) {
-            engine.seekTo(0);
-            engine.play();
+            if (cast != null) {
+                wantPlaying = true;
+                cast.open(current, 0, true);
+            } else {
+                engine.seekTo(0);
+                engine.play();
+            }
             updateSession();              // the notification's progress starts over too
             return;
         }
@@ -462,10 +501,15 @@ public final class PlayerService extends Service implements AudioEngine.Listener
                 if (loop == LOOP_ALL || user) n = 0;
                 else {                                        // end of the list: stop at the start of the last song
                     wantPlaying = false;
-                    engine.pause();
-                    engine.seekTo(0);
-                    unregisterNoisy();
-                    stopForegroundCompat(false);
+                    if (cast != null) {
+                        cast.open(current, 0, false);
+                        castAwake();
+                    } else {
+                        engine.pause();
+                        engine.seekTo(0);
+                        unregisterNoisy();
+                        stopForegroundCompat(false);
+                    }
                     updateSession();
                     updateNotification();
                     firePlayer();
@@ -489,12 +533,18 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     public void seekTo(long ms) {
         if (current == null) return;
-        engine.seekTo(Math.max(0, Math.min(ms, Math.max(0, duration() - 500))));
+        ms = Math.max(0, Math.min(ms, Math.max(0, duration() - 500)));
+        if (cast != null) cast.player.seekTo(ms);
+        else engine.seekTo(ms);
         updateSession();
         firePlayer();
     }
 
     public long position() {
+        if (cast != null) {
+            long d = duration(), c = cast.player.position();
+            return d > 0 ? Math.min(d, c) : c;
+        }
         long p = engine.positionMs();
         return p < 0 ? prefs.getLong(Settings.LAST_POS, 0) : p;
     }
@@ -523,13 +573,269 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         firePlayer();
     }
 
+    /** While casting, the device's; see {@link #hasVolume()}. */
     public float volume() {
-        return engine.volume();
+        return cast != null ? Math.max(0, cast.player.volume()) / (float) cast.player.maxVolume() : engine.volume();
+    }
+
+    /** Some devices can only be turned up and down with their own remote control. */
+    public boolean hasVolume() {
+        return cast == null || cast.player.volume() >= 0;
     }
 
     public void setVolume(float v) {
+        if (cast != null) {
+            setCastVolume(Math.round(v * cast.player.maxVolume()));
+            return;
+        }
         engine.setVolume(v);
         prefs.edit().putFloat(Settings.VOLUME, v).apply();
+    }
+
+    // ------------------------------------------------------------------ casting
+
+    /** The name of the device that plays instead of this phone, or null. */
+    public String castName() {
+        return cast == null ? null : cast.device.name;
+    }
+
+    /** The id of the device that plays or is being connected to, or null for this phone. */
+    public String castId() {
+        return joining != null ? joining.id : cast == null ? null : cast.device.id;
+    }
+
+    public boolean castJoining() {
+        return joining != null;
+    }
+
+    public boolean castConverted() {
+        return cast != null && cast.player.converted();
+    }
+
+    /** One line about how the song gets to the device, or null when it isn't cast. */
+    public String castLine(long songId) {
+        if (cast == null || current == null || current.id != songId) return null;
+        String how = cast.player.sentAs();
+        if (how == null) return cast.device.name;
+        return cast.device.name + "：" + how + (cast.player.converted() ? "，因為裝置不支援原本的格式" : "");
+    }
+
+    /** Moves the music to a device. Until that answers, everything stays as it is. */
+    public void castTo(final Renderer r) {
+        if (r.id.equals(castId())) return;
+        if (cast != null && r.id.equals(cast.device.id)) {          // was moving on from there, and changed their mind
+            joining = null;
+            firePlayer();
+            return;
+        }
+        joining = r;
+        firePlayer();
+        final CastEvents ev = new CastEvents();
+        new Thread("cast-join") {
+            @Override
+            public void run() {
+                Caster c = null;
+                try {
+                    c = new Caster(PlayerService.this, r, ev);
+                } catch (IOException | RuntimeException ignored) {
+                }
+                final Caster got = c;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (joining != r || inst != PlayerService.this) {       // changed their mind
+                            if (got != null) got.close(false);
+                            return;
+                        }
+                        joining = null;
+                        if (got == null) {
+                            Toast.makeText(PlayerService.this, "連不上「" + r.name + "」", Toast.LENGTH_LONG).show();
+                            firePlayer();
+                            return;
+                        }
+                        ev.of = got;
+                        enterCast(got);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Back to this phone, which goes on if the song was playing: it was asked for. */
+    public void castToPhone() {
+        joining = null;
+        if (cast != null) leaveCast(position(), wantPlaying);
+        else firePlayer();
+    }
+
+    private void enterCast(Caster c) {
+        long pos = position();
+        if (cast != null) cast.close(true);
+        else {
+            engine.close();
+            abandonFocus();
+            unregisterNoisy();
+            resumeOnFocus = false;
+            analyzer.reset(analyzer.timeline());
+        }
+        cast = c;
+        claimButtons();
+        final int max = c.player.maxVolume(), now = c.player.volume();
+        castVolume = now < 0 ? new VolumeProvider(VolumeProvider.VOLUME_CONTROL_FIXED, 100, 100) {
+        }
+                : new VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, max, now) {
+            @Override
+            public void onSetVolumeTo(int v) {
+                setCastVolume(v);
+            }
+
+            @Override
+            public void onAdjustVolume(int direction) {
+                if (cast != null) setCastVolume(cast.player.volume() + direction * Math.max(1, Math.round(max / 33f)));
+            }
+        };
+        session.setPlaybackToRemote(castVolume);
+        if (current != null) {
+            if (wantPlaying) goForeground();
+            c.open(current, pos, wantPlaying);
+        }
+        castAwake();
+        castChanged();
+    }
+
+    private void setCastVolume(int v) {
+        if (cast == null || cast.player.volume() < 0) return;
+        cast.player.setVolume(v);
+        castVolume.setCurrentVolume(cast.player.volume());
+    }
+
+    /** play: only ever true when the user asked for the phone. A device that went away must not make it loud. */
+    private void leaveCast(long pos, boolean play) {
+        Caster c = cast;
+        cast = null;
+        c.close(true);
+        main.removeCallbacks(castIdle);
+        session.setPlaybackToLocal(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        castVolume = null;
+        resumeOnFocus = false;
+        wantPlaying = false;
+        engine.setVolume(prefs.getFloat(Settings.VOLUME, 1f));
+        if (current != null) {
+            if (play) {
+                goForeground();
+                wantPlaying = requestFocus();
+            }
+            prefs.edit().putLong(Settings.LAST_POS, pos).apply();
+            engine.open(current.uri, pos, wantPlaying);
+            if (wantPlaying) registerNoisy();
+        }
+        if (!wantPlaying) stopForegroundCompat(false);
+        castChanged();
+    }
+
+    private void castChanged() {
+        updateSession();
+        updateNotification();
+        firePlayer();
+    }
+
+    /** While the device plays, the phone has to stay awake to hand it the songs; some minutes into a pause it need not. */
+    private void castAwake() {
+        main.removeCallbacks(castIdle);
+        if (cast == null) return;
+        if (wantPlaying) cast.awake(true);
+        else main.postDelayed(castIdle, CAST_IDLE_MS);
+    }
+
+    private final Runnable castIdle = new Runnable() {
+        @Override
+        public void run() {
+            if (cast == null || wantPlaying) return;
+            cast.awake(false);
+            stopForegroundCompat(false);
+            updateNotification();
+        }
+    };
+
+    /**
+     * Android gives the headset's buttons to the app that made a sound last. When casting starts before anything was
+     * played on the phone, that would be another one, so a moment of silence is played here.
+     */
+    private void claimButtons() {
+        try {
+            byte[] silence = new byte[8820];
+            final AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(44100).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(silence.length).setTransferMode(AudioTrack.MODE_STATIC).build();
+            t.write(silence, 0, silence.length);
+            t.play();
+            main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    t.release();
+                }
+            }, 500);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** What the device reports, on the main thread. */
+    private final class CastEvents implements CastPlayer.Listener {
+        Caster of;
+
+        private boolean old() {
+            return of == null || cast != of;
+        }
+
+        @Override
+        public void onMoved() {
+            if (old()) return;
+            errorsInRow = 0;
+            updateSession();
+            firePlayer();
+        }
+
+        @Override
+        public void onRemote(boolean playing) {
+            if (old()) return;
+            wantPlaying = playing;
+            if (playing) goForeground();
+            else saveState();
+            castAwake();
+            castChanged();
+        }
+
+        @Override
+        public void onEnded() {
+            if (!old()) next(false);
+        }
+
+        @Override
+        public void onFailed(String why) {
+            if (!old()) onError(why);
+        }
+
+        @Override
+        public void onLost(long posMs, String why) {
+            if (old()) return;
+            String name = cast.device.name;
+            leaveCast(posMs, false);
+            Toast.makeText(PlayerService.this, "「" + name + "」：" + why + "。已回到這支手機並暫停", Toast.LENGTH_LONG).show();
+        }
+
+        @Override
+        public void onVolume(int v) {
+            if (!old() && castVolume != null) castVolume.setCurrentVolume(v);
+        }
+
+        @Override
+        public void onNotice(String text) {
+            if (!old()) Toast.makeText(PlayerService.this, text, Toast.LENGTH_LONG).show();
+        }
     }
 
     // ------------------------------------------------------------------ engine callbacks
@@ -549,18 +855,20 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     @Override
     public void onError(String message) {
-        Song s = current;
+        final Song s = current;
         Toast.makeText(this, "無法播放「" + (s == null ? "" : s.title) + "」：" + message, Toast.LENGTH_LONG).show();
         errorsInRow++;
         if (errorsInRow < 5 && queue.size() > 1 && wantPlaying) {
             main.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    next(false);
+                    // paused meanwhile, or back from a device that went away: then the next one must not start by itself
+                    if (wantPlaying && current == s) next(false);
                 }
             }, 800);
         } else {
             wantPlaying = false;
+            castAwake();
             stopForegroundCompat(false);
             updateSession();
             updateNotification();
@@ -592,7 +900,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
             @Override
             public void run() {
                 if (gen != songGen) return;                 // skipped on meanwhile
-                AudioFileInfo info = readInfo(s);
+                AudioFileInfo info = readInfo(PlayerService.this, s);
                 final AudioFileInfo fi = info;
                 final Bitmap art = readCover(PlayerService.this, s);
                 final WidgetState ws = WidgetState.of(s, art);
@@ -614,12 +922,13 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         });
     }
 
-    private AudioFileInfo readInfo(Song s) {
+    /** Not on the main thread. */
+    static AudioFileInfo readInfo(Context ctx, Song s) {
         AudioFileInfo info = null;
         ParcelFileDescriptor pfd = null;
         FileInputStream in = null;
         try {
-            pfd = getContentResolver().openFileDescriptor(s.uri, "r");
+            pfd = ctx.getContentResolver().openFileDescriptor(s.uri, "r");
             if (pfd != null) {
                 in = new FileInputStream(pfd.getFileDescriptor());
                 info = AudioFileInfo.read(ByteSource.of(in.getChannel()));
@@ -636,7 +945,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         // MP4 / ALAC / anything else: what the platform's extractor says
         android.media.MediaExtractor ex = new android.media.MediaExtractor();
         try {
-            ex.setDataSource(this, s.uri, null);
+            ex.setDataSource(ctx, s.uri, null);
             for (int i = 0; i < ex.getTrackCount(); i++) {
                 android.media.MediaFormat f = ex.getTrackFormat(i);
                 String m = f.getString(android.media.MediaFormat.KEY_MIME);
@@ -650,7 +959,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
                 if (a.bits == 0 && Build.VERSION.SDK_INT >= 31) {
                     MediaMetadataRetriever r = new MediaMetadataRetriever();
                     try {
-                        r.setDataSource(this, s.uri);
+                        r.setDataSource(ctx, s.uri);
                         String b = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE);
                         if (b != null) a.bits = Integer.parseInt(b.trim());
                     } catch (Exception ignored) {
@@ -706,6 +1015,15 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     /** {output rate text, bit text, channel text, note} for the device tab. */
     public String[] deviceInfo() {
+        if (cast != null) {
+            String how = cast.player.sentAs();
+            AudioFileInfo fi = fileInfo;
+            boolean conv = cast.player.converted();
+            return new String[]{how == null ? "—" : conv ? AudioFileInfo.rateText(cast.player.sentRate()) : fi == null ? "—" : fi.rateText(),
+                    how == null ? "—" : conv ? cast.player.sentBits() + " bit" : fi == null ? "—" : fi.bitsText(),
+                    how == null ? "—" : conv ? AudioFileInfo.channelText(2) : fi == null ? "—" : AudioFileInfo.channelText(fi.channels),
+                    "投放到「" + cast.device.name + "」" + (how == null ? "。" : "，" + how + "。裝置自己怎麼輸出，手機看不到。")};
+        }
         String mixer = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
         int mixerHz = 0;
         try {
@@ -767,6 +1085,10 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     public LiveAnalyzer analyzer() {
         return analyzer;
+    }
+
+    MediaSession.Token sessionToken() {
+        return session.getSessionToken();
     }
 
     public AudioEngine engine() {
@@ -870,6 +1192,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
 
     @Override
     public void onAudioFocusChange(int change) {
+        if (cast != null) return;                // other apps may use the phone's speaker meanwhile
         switch (change) {
             case AudioManager.AUDIOFOCUS_LOSS:
                 pause();
@@ -963,7 +1286,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(wantPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        position(), wantPlaying ? 1f : 0f)
+                        position(), wantPlaying && (cast == null || cast.player.running()) ? 1f : 0f)
                 .build());
     }
 
@@ -996,6 +1319,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));
+        if (cast != null) b.setSubText("投放到 " + cast.device.name);
         if (cover != null) b.setLargeIcon(cover);
         return b.build();
     }
@@ -1061,7 +1385,7 @@ public final class PlayerService extends Service implements AudioEngine.Listener
             if (q.length() > 0) q.append(',');
             q.append(queue.get(i).id);
         }
-        prefs.edit().putLong(Settings.LAST_SONG, current.id).putLong(Settings.LAST_POS, Math.max(0, engine.positionMs()))
+        prefs.edit().putLong(Settings.LAST_SONG, current.id).putLong(Settings.LAST_POS, cast != null ? position() : Math.max(0, engine.positionMs()))
                 .putString(Settings.QUEUE, q.toString()).apply();
     }
 

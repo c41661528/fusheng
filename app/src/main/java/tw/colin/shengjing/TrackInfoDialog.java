@@ -54,10 +54,15 @@ public final class TrackInfoDialog {
         PlayerService svc = PlayerService.get();
         final String lyricLine = svc != null && svc.current() != null && svc.current().id == s.id
                 ? svc.lyrics().sourceLine() : null;
+        final String castLine = svc == null ? null : svc.castLine(s.id);
         new Thread(new Runnable() {
             @Override
             public void run() {
                 final List<Row> rows = collect(app, s, lyricLine);
+                if (castLine != null) {
+                    rows.add(0, new Row("投放到", castLine, false));
+                    rows.add(1, null);
+                }
                 main.post(new Runnable() {
                     @Override
                     public void run() {

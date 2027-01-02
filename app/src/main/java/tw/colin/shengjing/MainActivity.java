@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.media.session.MediaController;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -423,6 +424,9 @@ public final class MainActivity extends Activity implements PlayerService.UiList
         Song s = svc.current();
         boolean playing = svc.wantsPlaying();
         now.showSong();
+        // the volume keys are for the device then, also while it is paused
+        boolean away = svc.castName() != null;
+        if (away != (getMediaController() != null)) setMediaController(away ? new MediaController(this, svc.sessionToken()) : null);
         miniPlay.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
         miniPlay.setContentDescription(playing ? "暫停" : "播放");
         if (s != null) {
@@ -496,7 +500,7 @@ public final class MainActivity extends Activity implements PlayerService.UiList
         if (svc == null) return;
         final LyricsController lc = svc.lyrics();
         final Sheet s = new Sheet(this);
-        s.slider(R.drawable.ic_volume, "App 音量", 100, Math.round(svc.volume() * 100), new Sheet.OnValue() {
+        if (svc.hasVolume()) s.slider(R.drawable.ic_volume, svc.castName() == null ? "App 音量" : "裝置音量", 100, Math.round(svc.volume() * 100), new Sheet.OnValue() {
             @Override
             public void onValue(int v) {
                 svc.setVolume(v / 100f);

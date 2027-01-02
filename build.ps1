@@ -9,8 +9,8 @@
 # and in discord-sdk: include\, aar\ (the unpacked discord_partner_sdk.aar), see README.md.
 param(
     [string]$Tools = "$HOME\FuSheng-tools",
-    [int]$VersionCode = 10,
-    [string]$VersionName = '1.4.1',
+    [int]$VersionCode = 11,
+    [string]$VersionName = '1.5.0',
     [string[]]$Abis = @('arm64-v8a')
 )
 $ErrorActionPreference = 'Stop'
@@ -114,6 +114,7 @@ $testSources = @(
     'Fft', 'Spectrum', 'StereoMath', 'CorrTimeline' | ForEach-Object { "$j\shengjing\analysis\$_.java" }
     'NaturalOrder', 'WidgetColors', 'PresenceInfo', 'CoverFinder', 'CoverUpload' | ForEach-Object { "$j\shengjing\$_.java" }
     'PcmRing', 'PcmConvert' | ForEach-Object { "$j\shengjing\audio\$_.java" }
+    (Get-ChildItem "$j\shengjing\cast", 'tools\fakedevice', 'tools\jvmtest\tw\colin\shengjing\cast' -Recurse -Filter *.java).FullName
     'tools\jvmtest\tw\colin\floatlyrics\core\CoreTest.java', 'tools\jvmtest\tw\colin\shengjing\PlayerCoreTest.java'
 )
 Write-ArgFile "$Out\test-sources.txt" $testSources
@@ -124,5 +125,6 @@ $utf8 = '-Dfile.encoding=UTF-8', '-Dsun.stdout.encoding=UTF-8', '-Dsun.stderr.en
 $cp = "$Out\test;$JsonJar;$AndroidJar"
 Invoke-Tool $Java ($utf8 + @('-cp', $cp, 'tw.colin.floatlyrics.core.CoreTest', "$Src\assets\s2tw.txt"))
 Invoke-Tool $Java ($utf8 + @('-cp', $cp, 'tw.colin.shengjing.PlayerCoreTest'))
+Invoke-Tool $Java ($utf8 + @('-cp', $cp, 'tw.colin.shengjing.cast.CastTest'))
 
 "OK -> $((Resolve-Path $Apk).Path)  ({0:N1} MB)" -f ((Get-Item $Apk).Length / 1MB)
