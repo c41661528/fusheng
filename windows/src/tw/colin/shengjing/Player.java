@@ -55,7 +55,11 @@ public final class Player implements AudioEngine.Listener {
     private List<Song> queue = new ArrayList<>();
     private int index = -1;
     private Song current;
-    private boolean wantPlaying;
+    private volatile boolean wantPlaying;
+    private volatile Guest guest;                   // while a song from another device is playing here
+    /** How long after the end of a song from another device this PC's own comes back. */
+    static int returnMs = 20000;
+    private Song home;                              // what was here before it
     private int errorsInRow;
 
     private AudioFileInfo fileInfo;
@@ -102,6 +106,7 @@ public final class Player implements AudioEngine.Listener {
         if (whole != null) whole.cancel();
         analyzer.shutdown();
         engine.close();
+        if (guest != null) guest.close();
         Prefs.flush();
     }
 
@@ -271,6 +276,15 @@ public final class Player implements AudioEngine.Listener {
     }
 
     private void start(Song s, long posMs, boolean play) {
+        Guest left = guest;
+        if (!s.cast) {
+            if (left != null && !left.stopped) {
+                left.restMs = Math.max(0, position());
+                left.replaced = true;
+            }
+            guest = null;
+            home = null;
+        }
         songGen++;
         current = s;
         wantPlaying = play;
@@ -285,13 +299,88 @@ public final class Player implements AudioEngine.Listener {
         analyzer.reset(new CorrTimeline(s.durationMs));
         if (play) open(posMs);
         else engine.close();
+        if (left != null && left.song != s) left.close();
         lyrics.load(s);
         loadDetails(s, songGen);
-        prefs.put(Settings.LAST_SONG, s.id);
-        prefs.put(Settings.LAST_POS, posMs);
+        if (!s.cast) prefs.put(Settings.LAST_SONG, s.id);
+        rest(posMs);
         pushDiscord();
         firePlayer();
         fireWhole();
+    }
+
+    /** Where the song is while nothing is open. */
+    private void rest(long posMs) {
+        Guest g = guest;
+        if (g != null) g.restMs = posMs;
+        else prefs.put(Settings.LAST_POS, posMs);
+    }
+
+    private long rest() {
+        Guest g = guest;
+        return g != null ? g.restMs : prefs.get(Settings.LAST_POS, 0L);
+    }
+
+    // ------------------------------------------------------------------ songs from other devices
+
+    Guest guest() {
+        return guest;
+    }
+
+    boolean sounding() {
+        return engine.isSounding();
+    }
+
+    /** One is on its way: silence until it is here. */
+    void holdForGuest() {
+        pause();
+    }
+
+    void startGuest(Guest g) {
+        if (guest == null) {
+            saveState();
+            home = current;
+            say("播放其他裝置投放過來的歌");
+        }
+        Guest left = guest;
+        guest = g;
+        errorsInRow = 0;
+        start(g.song, g.restMs, true);
+        if (left != null) left.close();
+        g.shown = true;
+    }
+
+    /** The sender stopped it, or it is over. If nothing follows, this PC's own song comes back, paused. */
+    void stopGuest(Guest g) {
+        if (g == null || guest != g) return;
+        wantPlaying = false;
+        g.stopped = true;
+        engine.pause();
+        engine.seekTo(0);
+        rest(0);
+        firePlayer();
+        Timer t = new Timer(returnMs, e -> {
+            if (guest == g && g.stopped) leaveGuest();
+        });
+        t.setRepeats(false);
+        t.start();
+    }
+
+    void leaveGuest() {
+        if (guest == null) return;
+        Song s = home;
+        if (s != null) {
+            guest.close();
+            guest = null;
+            start(s, rest(), false);
+        } else stopGuestHere();
+    }
+
+    /** There is nothing to go back to. */
+    private void stopGuestHere() {
+        wantPlaying = false;
+        engine.pause();
+        firePlayer();
     }
 
     private void open(long posMs) {
@@ -318,8 +407,9 @@ public final class Player implements AudioEngine.Listener {
         }
         if (wantPlaying && engine.isOpen()) return;
         wantPlaying = true;
+        if (guest != null) guest.stopped = false;
         if (engine.isOpen()) engine.play();
-        else open(prefs.get(Settings.LAST_POS, 0L));
+        else open(rest());
         pushDiscord();
         firePlayer();
     }
@@ -334,6 +424,14 @@ public final class Player implements AudioEngine.Listener {
     }
 
     public void next(boolean user) {
+        if (guest != null) {
+            if (user) say("這首是其他裝置投放過來的，請在那邊換歌");
+            else {
+                if (guest.fetch.failed()) say("連線中斷，這首歌沒有傳完");
+                stopGuest(guest);
+            }
+            return;
+        }
         if (queue.isEmpty()) return;
         int loop = loopMode();
         if (!user && loop == LOOP_ONE && errorsInRow == 0) {
@@ -363,6 +461,11 @@ public final class Player implements AudioEngine.Listener {
     }
 
     public void prev() {
+        if (guest != null) {
+            if (position() > 3000) seekTo(0);
+            else next(true);
+            return;
+        }
         if (queue.isEmpty()) return;
         if (position() > 3000) {
             seekTo(0);
@@ -375,14 +478,14 @@ public final class Player implements AudioEngine.Listener {
         if (current == null) return;
         ms = Math.max(0, Math.min(ms, Math.max(0, duration() - 500)));
         if (engine.isOpen()) engine.seekTo(ms);
-        else prefs.put(Settings.LAST_POS, ms);
+        else rest(ms);
         pushDiscord();
         firePlayer();
     }
 
     public long position() {
         long p = engine.isOpen() ? engine.positionMs() : -1;
-        return p < 0 ? prefs.get(Settings.LAST_POS, 0L) : p;
+        return p < 0 ? rest() : p;
     }
 
     public long duration() {
@@ -417,6 +520,12 @@ public final class Player implements AudioEngine.Listener {
         firePlayer();
     }
 
+    /** From any thread. */
+    void setVolumeNow(float v) {
+        engine.setVolume(v);
+        SwingUtilities.invokeLater(() -> setVolume(engine.volume()));
+    }
+
     // ------------------------------------------------------------------ engine callbacks
 
     @Override
@@ -441,6 +550,13 @@ public final class Player implements AudioEngine.Listener {
 
     @Override
     public void onError(String message) {
+        if (guest != null) {                            // the sender is told, and may try another format
+            if (message.contains("裝置")) say(message);
+            guest.failed = true;
+            stopGuest(guest);
+            engine.close();
+            return;
+        }
         say("無法播放「" + (current == null ? "" : current.title) + "」：" + message);
         long at = position();
         engine.close();
@@ -475,10 +591,11 @@ public final class Player implements AudioEngine.Listener {
     }
 
     private void loadDetails(Song s, int gen) {
+        Guest g = s.cast ? guest : null;
         io.execute(() -> {
             if (gen != songGen) return;
             AudioFileInfo info = readInfo(s);
-            BufferedImage art = Covers.load(s, 900);
+            BufferedImage art = g != null ? g.cover(900) : Covers.load(s, 900);
             SwingUtilities.invokeLater(() -> {
                 if (gen != songGen) return;
                 fileInfo = info;
@@ -491,6 +608,7 @@ public final class Player implements AudioEngine.Listener {
 
     /** From the file's own header; for MP4 and the like, what ffprobe found. */
     static AudioFileInfo readInfo(Song s) {
+        if (s.cast) return s.info();
         try (RandomAccessFile f = new RandomAccessFile(s.path, "r")) {
             AudioFileInfo i = AudioFileInfo.read(ByteSource.of(f));
             boolean known = java.util.Set.of("flac", "mp3", "mp2", "mp1", "opus", "vorbis").contains(s.codec) || s.codec.startsWith("pcm_");
@@ -582,14 +700,14 @@ public final class Player implements AudioEngine.Listener {
 
     // ------------------------------------------------------------------ Discord / saving
 
-    /** Paused shows nothing, like Spotify. */
+    /** Paused shows nothing, like Spotify. Nor does a song from another device: that one tells Discord itself, and its texts are a stranger's. */
     public void pushDiscord() {
-        if (current != null && wantPlaying && prefs.get(Settings.DISCORD, true)) DiscordPresence.playing(current, position(), duration());
+        if (current != null && guest == null && wantPlaying && prefs.get(Settings.DISCORD, true)) DiscordPresence.playing(current, position(), duration());
         else DiscordPresence.nothing();
     }
 
     private void saveState() {
-        if (current == null) return;
+        if (current == null || guest != null) return;
         StringBuilder q = new StringBuilder();
         for (int i = Math.max(0, index - 1500), to = Math.min(queue.size(), index + 1500); i < to; i++) {
             if (q.length() > 0) q.append(',');
@@ -601,6 +719,7 @@ public final class Player implements AudioEngine.Listener {
     }
 
     private void restoreState() {
+        if (guest != null) return;
         long id = prefs.get(Settings.LAST_SONG, -1L);
         if (id < 0 || library.isEmpty()) return;
         Map<Long, Song> byId = new HashMap<>();

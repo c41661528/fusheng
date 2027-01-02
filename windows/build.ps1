@@ -8,7 +8,7 @@
 param([switch]$Run, [switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$Version = '1.0.0'
+$Version = '1.1.0'
 $Jdk = if ($env:JDK) { $env:JDK } else { "$PSScriptRoot\..\..\FuSheng-tools\jdk17" }
 if (-not (Test-Path "$Jdk\bin\jpackage.exe")) { throw 'Set $env:JDK to the folder of a JDK 17' }
 $Android = '..\app\src\main'
@@ -42,7 +42,7 @@ if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 New-Item -ItemType Directory -Force "$Out\classes", "$Out\input\ffmpeg", "$Out\tmp" | Out-Null
 # these come from the Android app as they are
 $Pkg = "$Android\java\tw\colin"
-$Shared = @(Get-ChildItem "$Pkg\floatlyrics\core", "$Pkg\shengjing\meta" -Filter *.java | ForEach-Object FullName)
+$Shared = @(Get-ChildItem "$Pkg\floatlyrics\core", "$Pkg\shengjing\meta", "$Pkg\shengjing\cast" -Filter *.java | ForEach-Object FullName)
 $Shared += 'CoverFinder', 'CoverUpload', 'PresenceInfo', 'NaturalOrder', 'audio\PcmRing', 'audio\PcmConvert', 'analysis\Fft', 'analysis\Spectrum',
     'analysis\StereoMath', 'analysis\CorrTimeline', 'analysis\LiveAnalyzer' | ForEach-Object { (Resolve-Path "$Pkg\shengjing\$_.java").Path }
 $Own = @(Get-ChildItem src -Recurse -Filter *.java | ForEach-Object FullName)
@@ -70,6 +70,8 @@ if (-not $NoTests) {
         Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', '-cp', "$Out\test;$Cp", 'tw.colin.floatlyrics.core.CoreTest', "$Android\assets\s2tw.txt")
         Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.PlayerCoreTest')
         Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', $Exports, "-Dflorics.ffmpeg=$Ff", '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.WindowsTest', "$PSScriptRoot\$Out\tmp")
+        # the phone's sending code against the real player: on 127.0.0.1 only, at volume 0
+        Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', $Exports, '-Dflorics.lan=127.0.0.1', "-Dflorics.ffmpeg=$Ff", '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.ReceiverTest', "$PSScriptRoot\$Out\tmp")
     } finally { $env:FLORICS_HOME = $null }
 }
 

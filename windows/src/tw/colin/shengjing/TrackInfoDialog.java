@@ -48,7 +48,7 @@ final class TrackInfoDialog {
             if (b != null) t = new Song.Tags(b);
         } catch (org.json.JSONException ignored) {
         }
-        try (RandomAccessFile f = new RandomAccessFile(s.path, "r")) {
+        if (!s.cast) try (RandomAccessFile f = new RandomAccessFile(s.path, "r")) {
             comment = TagLyrics.comment(ByteSource.of(f));
         } catch (Exception ignored) {
         }
@@ -80,8 +80,11 @@ final class TrackInfoDialog {
         SimpleDateFormat df = new SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.TAIWAN);
         add(r, "檔案建立日期", s.dateAdded > 0 ? df.format(new Date(s.dateAdded * 1000)) : "");
         add(r, "修改日期", s.dateModified > 0 ? df.format(new Date(s.dateModified * 1000)) : "");
-        add(r, "檔案名稱", s.fileName);
-        add(r, "檔案位置", s.path);
+        if (s.cast) add(r, "來源", "其他裝置投放過來的");
+        else {
+            add(r, "檔案名稱", s.fileName);
+            add(r, "檔案位置", s.path);
+        }
         if (!lyric.isEmpty()) {
             r.add(null);
             add(r, "歌詞", lyric);
@@ -127,10 +130,12 @@ final class TrackInfoDialog {
         p.setCaretPosition(0);
         JScrollPane sc = Widgets.scroll(p);
         sc.setPreferredSize(new Dimension(440, Math.min(520, w.getHeight() - 120)));
-        new Dialogs(w, "歌曲資訊", sc).leftButton("複製檔案位置", () -> {
+        Dialogs d = new Dialogs(w, "歌曲資訊", sc);
+        if (!s.cast) d.leftButton("複製檔案位置", () -> {
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(s.path), null);
             w.toast("已複製");
             return false;
-        }).button("完成", true, () -> true).show();
+        });
+        d.button("完成", true, () -> true).show();
     }
 }

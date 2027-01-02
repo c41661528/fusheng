@@ -24,6 +24,8 @@ public final class Song {
     public boolean hasArt;
     /** ffprobe found no sound in it. */
     public boolean broken;
+    /** Sent here by another device: path is an address inside this program, and there is nothing beside it. */
+    public boolean cast;
 
     public String subtitle() {
         return artist.isEmpty() ? fileName : artist;

@@ -133,7 +133,7 @@ final class NowPane extends Widgets.Box {
         album.set(s.album);
         AudioFileInfo fi = player.fileInfo();
         if (fi == null) fi = s.info();
-        StringBuilder q = new StringBuilder(s.formatBadge());
+        StringBuilder q = new StringBuilder(s.cast ? "其他裝置投放 · " : "").append(s.formatBadge());
         q.append(" · ").append(fi.rateText());
         if (fi.bits > 0) q.append(" · ").append(fi.bitsText());
         if (s.size > 0 && s.durationMs > 0) q.append(" · ").append(Math.round(s.size * 8.0 / s.durationMs)).append(" kbps");

@@ -95,8 +95,12 @@ public final class Renderer {
 
     /** A device's text on one line, without characters that could turn the rest of the line around, and not too long. */
     static String clean(String s) {
+        return clean(s, 60);
+    }
+
+    static String clean(String s, int max) {
         StringBuilder b = new StringBuilder();
-        for (int i = 0; i < s.length() && b.length() < 60; ) {
+        for (int i = 0; i < s.length() && b.length() < max; ) {
             int c = s.codePointAt(i);
             i += Character.charCount(c);
             int t = Character.getType(c);

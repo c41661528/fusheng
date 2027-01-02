@@ -467,7 +467,7 @@ public final class LyricsController {
 
     private String embedded(Song s) {
         String t = null;
-        try (RandomAccessFile in = new RandomAccessFile(s.path, "r")) {
+        if (!s.cast) try (RandomAccessFile in = new RandomAccessFile(s.path, "r")) {
             t = TagLyrics.read(ByteSource.of(in));
         } catch (Exception ignored) {
         }
@@ -481,7 +481,7 @@ public final class LyricsController {
     }
 
     private static String sidecar(Song s) {
-        if (s.path == null) return null;
+        if (s.path == null || s.cast) return null;
         int dot = s.path.lastIndexOf('.');
         int slash = s.path.lastIndexOf(File.separatorChar);
         String base = dot > slash ? s.path.substring(0, dot) : s.path;

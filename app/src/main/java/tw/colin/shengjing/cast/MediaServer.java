@@ -170,7 +170,7 @@ public final class MediaServer implements Closeable {
 
     private void answer(Socket s) throws IOException {
         s.setTcpNoDelay(true);
-        String[] lines = head(s);
+        String[] lines = head(s, new BufferedInputStream(s.getInputStream(), 2048));
         String[] q = lines[0].split(" ");
         OutputStream out = s.getOutputStream();
         boolean get = q[0].equals("GET");
@@ -228,9 +228,8 @@ public final class MediaServer implements Closeable {
     }
 
     /** The request's lines; the whole of it has to arrive in time. */
-    private static String[] head(Socket s) throws IOException {
+    static String[] head(Socket s, InputStream in) throws IOException {
         long until = System.nanoTime() + HEAD_MS * 1000000L;
-        InputStream in = new BufferedInputStream(s.getInputStream(), 2048);
         StringBuilder b = new StringBuilder();
         while (b.length() < MAX_HEAD) {
             if (in.available() == 0) {

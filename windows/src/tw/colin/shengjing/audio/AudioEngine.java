@@ -90,6 +90,12 @@ public final class AudioEngine {
         return w != null && w.playing && !w.ended;
     }
 
+    /** Really moving on, as opposed to loading. */
+    public boolean isSounding() {
+        Worker w = worker;
+        return w != null && w.playing && !w.ended && w.seekTargetUs < 0;
+    }
+
     public void seekTo(long ms) {
         Worker w = worker;
         if (w != null) w.seek(Math.max(0, ms) * 1000L);

@@ -18,9 +18,11 @@
 
 ## Windows 版
 
-在 [Releases](https://github.com/c41661528/fusheng/releases/tag/windows-v1.0.0) 下載 `Florics-Windows-1.0.0.zip`，解壓縮後執行 `Florics.exe`，不用安裝別的東西（Windows 10／11，64 位元）。第一次打開先選放音樂的資料夾；Florics 只會讀取，不會更動裡面的檔案。
+在 [Releases](https://github.com/c41661528/fusheng/releases/tag/windows-v1.1.0) 下載 `Florics-Windows-1.1.0.zip`，解壓縮後執行 `Florics.exe`，不用安裝別的東西（Windows 10／11，64 位元）。第一次打開先選放音樂的資料夾；Florics 只會讀取，不會更動裡面的檔案。
 
 - 三欄：左邊音樂庫（專輯、資料夾、歌曲、佇列、搜尋），中間封面、播放控制和分析，右邊同步歌詞。左右兩欄可以收起來，也可以拖邊界調寬度。
+- **接收投放**：程式開著時，這台電腦就是同一個家用網路上的 DLNA 播放器。手機版 1.5.0 以上按投放按鈕，選「Florics（電腦名稱）」，歌就從電腦放出來，電腦上照樣有封面、同步歌詞和分析；播放、暫停、拖時間條和音量兩邊都能操作，換歌在手機上換。電腦自己的佇列不會動，手機換回「這支手機」後，電腦回到原本的歌、停著。別的 DLNA App 也可以投放。在電腦上點自己的歌，手機那邊就會暫停。
+- 第一次打開時 Windows 防火牆會問要不要允許，要允許才收得到；家裡的網路在 Windows 如果設成「公用」，也要允許公用網路。不想讓別人投放，可以在右上角的選單關掉「接收手機投放的歌」。
 - 歌詞引擎、分析、檔頭解析、檔名排序、找封面和上傳封面直接用 `app/` 裡同一份原始碼，所以結果和手機版一樣。`windows/src` 只有介面和 Windows 的部分：FFmpeg 解碼、WASAPI 輸出（32 bit 浮點、檔案原本的採樣率）、媒體鍵、Discord。
 - 設定、歌詞快取和封面縮圖在 `%APPDATA%\Florics`。Discord webhook 連結用 Windows 帳號加密後存在那裡。
 - 電腦版 Discord 不收 `mp:attachments/…`，也會把自家圖片網址的簽章切掉，所以這裡改寫成 `https://cdn.discordapp.com:443/…`。
@@ -70,6 +72,10 @@ app/src/main/java/tw/colin/
 ```
 
 ## 投放的安全
+
+Windows 版接收投放時：只聽家用網路那一個位址，只理會家用網路上的裝置，瀏覽器裡的網頁不能操作它；歌只從家用網路上的 IPv4 位址拿，不跟著轉址，有大小限制。歌先由程式自己抓到暫存檔，FFmpeg 只能從程式內部的位址讀它，也只能用列出的音樂格式，所以播放清單之類的檔案不能把它帶到別的檔案或網站。暫存檔換歌或關閉時刪除。同一個網路上的任何人都可以投放，不想要就關掉。投放過來的歌不會顯示在電腦的 Discord 狀態上（手機自己會顯示）。
+
+手機版投放時：
 
 - DLNA 只有沒加密的 http。App 沒有放寬 Android 的明文限制（沒有 `usesCleartextTraffic` 或 `networkSecurityConfig`）：`cast/LanHttp` 自己用 socket 連，只連 IPv4 數字位址、不跟轉址，其他網路連線照舊只能用 https。
 - 送歌的伺服器只在投放時開，只聽手機的 Wi-Fi 位址，只給正在投放的歌和它的封面，路徑是 128 位元的亂數；其他檔案要不到。同一個 Wi-Fi 上拿得到那個網址的人，在那首歌播放時聽得到它。

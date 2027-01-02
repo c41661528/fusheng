@@ -40,7 +40,7 @@ public final class WindowsTest {
     }
 
     /** 6 seconds: left 1000 Hz at 0.5, right 3000 Hz at 0.25, and in the third second nothing. */
-    private static void make(File f, int rate, String... codec) throws Exception {
+    static void make(File f, int rate, String... codec) throws Exception {
         f.getParentFile().mkdirs();
         List<String> c = new ArrayList<>(Arrays.asList(AppDirs.tool("ffmpeg.exe"), "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
                 "aevalsrc='0.5*sin(2*PI*1000*t)*(1-between(t,2,3))|0.25*sin(2*PI*3000*t)*(1-between(t,2,3))':s=" + rate + ":d=6",

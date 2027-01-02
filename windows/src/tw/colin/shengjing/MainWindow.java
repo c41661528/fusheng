@@ -44,6 +44,7 @@ public final class MainWindow extends JFrame implements Player.UiListener {
 
     final Player player;
     private final SystemControls controls;
+    private RemoteIn remote;
     private LibraryPane library;
     private NowPane now;
     private AnalysisPane analysis;
@@ -365,6 +366,7 @@ public final class MainWindow extends JFrame implements Player.UiListener {
         middle.requestFocusInWindow();
         active();
         player.begin();
+        remote = new RemoteIn(player);
     }
 
     private void quit() {
@@ -372,6 +374,7 @@ public final class MainWindow extends JFrame implements Player.UiListener {
         Settings.get().put(Settings.WINDOW, r.x + "," + r.y + "," + r.width + "," + r.height + "," + ((getExtendedState() & MAXIMIZED_BOTH) == MAXIMIZED_BOTH ? 1 : 0));
         setVisible(false);
         controls.close();
+        remote.close();
         player.quit();
         System.exit(0);
     }
@@ -418,9 +421,15 @@ public final class MainWindow extends JFrame implements Player.UiListener {
         Prefs p = Settings.get();
         boolean on = p.get(Settings.DISCORD, true);
         String err = DiscordPresence.error();
+        boolean in = p.get(Settings.RECEIVE, true);
         new Menu(330)
                 .item("folder", "音樂資料夾", player.folders().size() + " 個資料夾", this::foldersDialog)
                 .item("palette", "顏色設定", () -> ColorDialog.show(this))
+                .line().title("投放")
+                .check("接收手機投放的歌", in ? remote.about() : "家裡網路上的裝置找不到這台電腦", in, () -> {
+                    p.put(Settings.RECEIVE, !in);
+                    remote.enable(!in);
+                })
                 .line().title("Discord")
                 .check("顯示正在聽的歌", !on ? null : err != null ? err + "。這台電腦要開著 Discord 並登入" : "這台電腦要開著 Discord；封面會用歌名和歌手向 iTunes 查", on, () -> {
                     p.put(Settings.DISCORD, !on);

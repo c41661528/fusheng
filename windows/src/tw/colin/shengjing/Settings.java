@@ -26,6 +26,7 @@ public final class Settings {
     public static final String ANALYSIS_TAB = "analysis_tab";
     public static final String DISCORD = "discord";
 
+    public static final String RECEIVE = "receive", RECEIVE_ID = "receive_id";
     public static final String FOLDERS = "folders";             // one path per line
     public static final String LEFT_OPEN = "left_open", RIGHT_OPEN = "right_open";
     public static final String LEFT_W = "left_w", RIGHT_W = "right_w";
