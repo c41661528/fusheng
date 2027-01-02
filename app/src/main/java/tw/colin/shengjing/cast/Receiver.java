@@ -89,6 +89,8 @@ public final class Receiver implements Closeable {
         }
     }
 
+    /** Always the same if it is free, so that an address is enough to find a device that no search reaches. */
+    public static final int PORT = 38520;
     static final String DEVICE = "urn:schemas-upnp-org:device:MediaRenderer:1", AVT = "urn:schemas-upnp-org:service:AVTransport:1",
             RC = "urn:schemas-upnp-org:service:RenderingControl:1", CM = "urn:schemas-upnp-org:service:ConnectionManager:1",
             SERVER = "Florics/1.0 UPnP/1.0 DLNADOC/1.50";
@@ -144,7 +146,7 @@ public final class Receiver implements Closeable {
     private final Host host;
     private final Route route;
     private final String name, sink;
-    private final ServerSocket server;
+    private ServerSocket server;
     private final Announcer announcer;
     private final List<Socket> open = new ArrayList<Socket>();
     private final Map<String, Subscriber> subscribers = new LinkedHashMap<String, Subscriber>();
@@ -168,7 +170,13 @@ public final class Receiver implements Closeable {
         sink = b.toString();
         server = new ServerSocket();
         try {
-            server.bind(new InetSocketAddress(route.address(), 0), 16);
+            try {
+                server.bind(new InetSocketAddress(route.address(), PORT), 16);
+            } catch (IOException e) {
+                server.close();
+                server = new ServerSocket();
+                server.bind(new InetSocketAddress(route.address(), 0), 16);
+            }
             announcer = announce ? new Announcer(route, id, location(), wildcard) : null;
         } catch (IOException e) {
             server.close();
@@ -198,8 +206,9 @@ public final class Receiver implements Closeable {
         t.start();
     }
 
-    /** Someone on a home network, and not on the internet. On this computer only if we are, too. */
+    /** Someone on a home network, and not on the internet. On this computer only if we are, too; on Tailscale, only others there. */
     static boolean near(InetAddress a, InetAddress own) {
+        if (Typed.tailnet(own)) return Typed.tailnet(a);
         return a.getAddress().length == 4 && (a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isLoopbackAddress() && own.isLoopbackAddress());
     }
 

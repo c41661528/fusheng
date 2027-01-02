@@ -17,8 +17,9 @@ import java.net.NetworkInterface;
 import java.net.Socket;
 
 import tw.colin.shengjing.cast.Route;
+import tw.colin.shengjing.cast.Typed;
 
-/** The Wi-Fi (or cable) the phone is on. Sockets are tied to it: with a VPN on, or on a Wi-Fi without internet, they would go elsewhere. */
+/** The Wi-Fi (or cable) the phone is on, or its Tailscale for a device there. Sockets are tied to it: with a VPN on, or on a Wi-Fi without internet, they would go elsewhere. */
 class CastLan implements Route {
     /** For the tests: used instead of a real Wi-Fi. */
     static Route fixed;
@@ -26,9 +27,27 @@ class CastLan implements Route {
     final Network network;
     private final InetAddress address;
 
-    private CastLan(Network network, InetAddress address) {
+    final boolean tailnet;
+
+    private CastLan(Network network, InetAddress address, boolean tailnet) {
         this.network = network;
         this.address = address;
+        this.tailnet = tailnet;
+    }
+
+    /** The way to this device; null when there is none at the moment. */
+    static Route towards(Context c, InetAddress device) {
+        if (!Typed.tailnet(device)) return find(c);
+        if (fixed != null) return fixed;
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return null;
+        for (Network n : cm.getAllNetworks()) {
+            // only a VPN: the mobile network may well have given the phone an address that looks the same
+            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            LinkProperties lp = nc == null || !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? null : cm.getLinkProperties(n);
+            if (lp != null) for (LinkAddress l : lp.getLinkAddresses()) if (Typed.tailnet(l.getAddress())) return new CastLan(n, l.getAddress(), true);
+        }
+        return null;
     }
 
     /** null when the phone isn't on one. */
@@ -41,7 +60,7 @@ class CastLan implements Route {
             if (nc == null || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     || !nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue;
             InetAddress a = address(cm.getLinkProperties(n));
-            if (a != null) return new CastLan(n, a);
+            if (a != null) return new CastLan(n, a, false);
         }
         return null;
     }

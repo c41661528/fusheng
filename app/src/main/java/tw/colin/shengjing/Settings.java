@@ -34,6 +34,8 @@ public final class Settings {
     public static final String DISCORD = "discord";             // show the song on the user's Discord profile
     public static final String DISCORD_COVER_LINK = "discord_cover_link";   // the file's own cover: false mp:…, true https://media.discordapp.net/…
 
+    public static final String CAST_TYPED = "cast_typed";       // devices added by address, one per line: address, id, name (tabs between)
+
     private Settings() {}
 
     public static SharedPreferences get(Context c) {

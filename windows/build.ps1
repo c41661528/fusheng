@@ -71,7 +71,7 @@ if (-not $NoTests) {
         Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.PlayerCoreTest')
         Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', $Exports, "-Dflorics.ffmpeg=$Ff", '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.WindowsTest', "$PSScriptRoot\$Out\tmp")
         # the phone's sending code against the real player: on 127.0.0.1 only, at volume 0
-        Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', $Exports, '-Dflorics.lan=127.0.0.1', "-Dflorics.ffmpeg=$Ff", '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.ReceiverTest', "$PSScriptRoot\$Out\tmp")
+        Invoke-Tool "$Jdk\bin\java.exe" @('-Dfile.encoding=UTF-8', $Exports, '-Dflorics.lan=127.0.0.1', '-Dflorics.tailnet=127.0.0.2', "-Dflorics.ffmpeg=$Ff", '-cp', "$Out\test;$Cp", 'tw.colin.shengjing.ReceiverTest', "$PSScriptRoot\$Out\tmp")
     } finally { $env:FLORICS_HOME = $null }
 }
 

@@ -96,6 +96,22 @@ public final class CastPlayer implements Closeable {
         this(route, r, l, ex, new Timing());
     }
 
+    /** far: over Tailscale and maybe a mobile network, where a few seconds without an answer are nothing unusual. */
+    public CastPlayer(Route route, Renderer r, Listener l, Executor ex, boolean far) throws IOException {
+        this(route, r, l, ex, far ? patient() : new Timing());
+    }
+
+    private static Timing patient() {
+        Timing t = new Timing();
+        t.connect = 6000;
+        t.read = 8000;
+        t.settle = 6000;
+        t.startIdle = 15000;
+        t.startBusy = 60000;
+        t.lostAfter = 25000;
+        return t;
+    }
+
     CastPlayer(Route route, Renderer r, Listener l, Executor ex, Timing t) throws IOException {
         this.t = t;
         this.listener = l;

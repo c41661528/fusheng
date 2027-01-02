@@ -77,6 +77,30 @@ public class ScreensCastTest {
         Rig.idle();
     }
 
+    private static void typeIn(Rig r, View button, String s) throws Exception {
+        button.performClick();
+        tap(inList("用位址加入電腦"));
+        Rig.idle();
+        android.app.AlertDialog d = (android.app.AlertDialog) ShadowDialog.getLatestDialog();
+        View ok = d.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        field(d.getWindow().getDecorView()).setText("not an address");
+        ok.performClick();
+        assertTrue("stays open", d.isShowing());
+        field(d.getWindow().getDecorView()).setText(s);
+        if (s.startsWith("8")) r.shotDialog("typed");
+        ok.performClick();
+        Rig.idle();
+    }
+
+    private static android.widget.EditText field(View v) {
+        if (v instanceof android.widget.EditText) return (android.widget.EditText) v;
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+            android.widget.EditText t = field(((ViewGroup) v).getChildAt(i));
+            if (t != null) return t;
+        }
+        return null;
+    }
+
     private void go(String prefix) throws Exception {
         final Rig r = new Rig().library(true);
         r.prefix = prefix;
@@ -132,6 +156,32 @@ public class ScreensCastTest {
         assertNull(r.svc.castName());
         assertNull(r.a.getMediaController());
         assertNull(text(r.root, "投放到 客廳"));
+
+        // by address
+        CastFinder.fixed = (InetSocketAddress) nobody.getLocalSocketAddress();
+        typeIn(r, button, "8.8.8.8");
+        waitFor("找不到「8.8.8.8」");
+        r.shotDialog("typed_wrong");
+        Rig.closeDialogs();
+        typeIn(r, button, "127.0.0.1:" + nobody.getLocalPort());
+        waitFor("連不到「127.0.0.1");
+        Rig.closeDialogs();
+        assertEquals(0, CastTyped.all(r.a).size());
+        typeIn(r, button, tv.typed());
+        for (int i = 0; i < 500 && r.svc.castName() == null; i++) {
+            Rig.idle();
+            Thread.sleep(10);
+        }
+        assertEquals("客廳 & 電視", r.svc.castName());
+        r.svc.castToPhone();
+        Rig.closeDialogs();
+        button.performClick();
+        assertNotNull("remembered", inList(tv.typed()));
+        waitFor("重新尋找");
+        r.shotDialog("list_typed");
+        CastTyped.forget(r.a, tv.typed());
+        assertEquals(0, CastTyped.all(r.a).size());
+        Rig.closeDialogs();
         r.end();
     }
 

@@ -28,7 +28,9 @@ import tw.colin.shengjing.cast.Fetch;
 import tw.colin.shengjing.cast.MediaServer;
 import tw.colin.shengjing.cast.PcmSource;
 import tw.colin.shengjing.cast.Renderer;
+import tw.colin.shengjing.cast.Receiver;
 import tw.colin.shengjing.cast.Ssdp;
+import tw.colin.shengjing.cast.Typed;
 import tw.colin.shengjing.meta.AudioFileInfo;
 
 /**
@@ -97,6 +99,7 @@ public final class ReceiverTest {
                 eq(RemoteIn.name(), r.name, "its name");
                 casting(dir, r);
             }
+            if (r != null) byAddress(dir, r);
             papers();
             hostile(dir);
             telling();
@@ -406,6 +409,45 @@ public final class ReceiverTest {
         Thread.sleep(500);
         check(!player.wantsPlaying() && !player.sounding(), "and silent");
         eq(0, phone.log.stream().filter(x -> x.startsWith("lost")).count() > 0 ? 1 : 0, "never lost: " + phone.log);
+    }
+
+    /** As over Tailscale: nothing to search, only an address; 127.0.0.2 stands for it here. */
+    private static void byAddress(File dir, Renderer r) throws Exception {
+        until("the second network", 6000, () -> in.tailnetReceiver() != null);
+        check(in.tailnetReceiver().location().equals("http://127.0.0.2:" + Receiver.PORT + "/device.xml"), "always the same port: " + in.tailnetReceiver().location());
+        check(in.about().endsWith("Tailscale 位址：127.0.0.2"), "the menu says what to type: " + in.about());
+        Typed t = Typed.parse("127.0.0.2");
+        Lan way = new Lan(t.resolve());
+        Renderer far = t.load(way, t.resolve());
+        eq(r.id, far.id, "the same device, whichever way");
+        FileSong a = song(dir, "a2.flac", "FLAC", "-c:a flac -sample_fmt s16"), b = song(dir, "b2.mp3", "MP3", "-c:a libmp3lame -b:a 192k");
+        Phone one = new Phone(), two = new Phone();
+        CastPlayer c1 = new CastPlayer(lan, r, one, SwingUtilities::invokeLater), c2 = new CastPlayer(way, far, two, SwingUtilities::invokeLater, true);
+        c1.connect();
+        c2.connect();
+        c1.open(a, 0, true);
+        until("one phone at home", 10000, () -> ui(ReceiverTest::title).equals(a.title) && ui(ReceiverTest::playing) && c1.running());
+        c2.open(b, 0, true);
+        until("another one by address takes over", 10000, () -> ui(ReceiverTest::title).equals(b.title) && ui(ReceiverTest::playing) && c2.running());
+        until("the first one sees a pause", 6000, () -> one.log.contains("remote pause"));
+        Thread.sleep(1200);
+        eq("[remote pause]", one.log.toString(), "and nothing else");
+        near(ui(player::position), c2.position(), 150, "the position by address");
+        c1.close(true);
+        Thread.sleep(700);
+        check(ui(ReceiverTest::playing), "the first one leaving doesn't stop the second one's song");
+        until("the song by address ends", 9000, () -> two.log.contains("ended"));
+
+        // the connection is gone in the middle of a song
+        two.log.clear();
+        c2.open(a, 0, true);
+        until("once more", 10000, () -> ui(ReceiverTest::playing) && c2.running());
+        in.enable(false);
+        Thread.sleep(8000);
+        check(two.log.isEmpty(), "a few seconds without an answer are not the end: " + two.log);
+        until("but at some time they are", 50000, () -> two.log.toString().contains("lost"));
+        in.enable(true);
+        until("back", 6000, () -> in.receiver() != null && in.tailnetReceiver() != null);
     }
 
     // ------------------------------------------------------------------ strangers

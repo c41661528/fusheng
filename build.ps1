@@ -9,8 +9,8 @@
 # and in discord-sdk: include\, aar\ (the unpacked discord_partner_sdk.aar), see README.md.
 param(
     [string]$Tools = "$HOME\FuSheng-tools",
-    [int]$VersionCode = 11,
-    [string]$VersionName = '1.5.0',
+    [int]$VersionCode = 12,
+    [string]$VersionName = '1.6.0',
     [string[]]$Abis = @('arm64-v8a')
 )
 $ErrorActionPreference = 'Stop'

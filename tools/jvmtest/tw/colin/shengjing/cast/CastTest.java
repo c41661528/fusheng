@@ -57,6 +57,7 @@ public final class CastTest {
     }
 
     public static void main(String[] args) throws Exception {
+        typed();
         xml();
         strangeHttp();
         descriptions();
@@ -76,6 +77,34 @@ public final class CastTest {
         goingAway();
         System.out.println("CastTest: passed " + passed + ", failed " + failed);
         System.exit(failed > 0 ? 1 : 0);
+    }
+
+    // ------------------------------------------------------------------ addresses typed in
+
+    private static boolean near(String a, String own) {
+        return Receiver.near(LanHttp.literal(a), LanHttp.literal(own));
+    }
+
+    private static boolean resolves(String s) {
+        try {
+            return Typed.parse(s).resolve() != null;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    static void typed() {
+        eq("100.101.102.103", String.valueOf(Typed.parse(" 100.101.102.103 ")), "address");
+        eq(Receiver.PORT, Typed.parse("my-pc").port, "the usual port");
+        eq("my-pc.tail1.ts.net:81", String.valueOf(Typed.parse("My-PC.tail1.ts.net:81")), "name and port");
+        for (String bad : new String[]{"", ":", "1.2.3", "100.1.1.256", "a b", "http://100.1.1.1", "100.1.1.1/x", "a_b", "-a", "a..b", "x:0", "x:99999", "x:y", "user@pc", "電腦", "[::1]"})
+            check(Typed.parse(bad) == null, "not an address: " + bad);
+        check(resolves("100.101.102.103") && resolves("192.168.1.9") && resolves("127.0.0.1"), "private ones");
+        for (String bad : new String[]{"8.8.8.8", "100.63.1.1", "100.128.0.1", "172.32.0.1"}) check(!resolves(bad), "not on the internet: " + bad);
+        check(near("192.168.1.5", "192.168.1.2") && near("10.0.0.5", "192.168.1.2"), "neighbours at home");
+        check(!near("8.8.8.8", "192.168.1.2") && !near("127.0.0.1", "192.168.1.2"), "others");
+        check(!near("100.101.102.103", "192.168.1.2"), "at home, that range is nobody we know");
+        check(near("100.101.102.103", "100.64.0.9") && !near("192.168.1.5", "100.64.0.9") && !near("8.8.8.8", "100.64.0.9"), "on Tailscale only others there");
     }
 
     // ------------------------------------------------------------------ what devices say

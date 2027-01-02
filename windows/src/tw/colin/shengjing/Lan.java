@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 
 import tw.colin.shengjing.cast.Route;
+import tw.colin.shengjing.cast.Typed;
 
 /** This PC's address on the home network, and sockets that are tied to it. */
 final class Lan implements Route {
@@ -42,6 +43,21 @@ final class Lan implements Route {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** This PC on the user's own Tailscale network, or null. */
+    static Lan tailnet() {
+        try {
+            String fixed = System.getProperty("florics.tailnet");
+            if (fixed != null) return new Lan(InetAddress.getByName(fixed));
+            if (System.getProperty("florics.lan") != null) return null;
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || !String.valueOf(n.getDisplayName()).toLowerCase(Locale.ROOT).contains("tailscale")) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses())) if (Typed.tailnet(a)) return new Lan(a);
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
     }
 
     private static boolean home(String adapter) {

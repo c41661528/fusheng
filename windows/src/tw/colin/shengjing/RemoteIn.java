@@ -12,8 +12,11 @@ import tw.colin.shengjing.cast.Fetch;
 import tw.colin.shengjing.cast.Receiver;
 import tw.colin.shengjing.cast.Route;
 
-/** Lets phones (and other DLNA apps) on the home network play their songs on this PC, for as long as the program is open. */
-final class RemoteIn implements Receiver.Host {
+/**
+ * Lets phones (and other DLNA apps) on the home network, and on the user's own Tailscale, play their songs on this PC, for as
+ * long as the program is open.
+ */
+final class RemoteIn {
     /** Formats FFmpeg reads here; the sender turns everything else into WAV. */
     private static final String[] MIMES = {"audio/flac", "audio/x-flac", "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/aiff", "audio/x-aiff",
             "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac", "audio/x-aac", "audio/vnd.dlna.adts", "audio/ogg", "audio/x-ogg", "application/ogg", "audio/opus", "audio/x-ms-wma"};
@@ -29,12 +32,11 @@ final class RemoteIn implements Receiver.Host {
     });
     private final Object lock = new Object();
     private boolean closed, enabled;
-    private Receiver receiver;              // the watching thread's own
-    private volatile Route route;
+    private volatile Door home, tailnet;    // changed by the watching thread only
     private volatile String problem = "";
-    private volatile Receiver running;
+    /** What plays here, or is about to, whichever way it came. */
     private volatile Guest now;
-    private volatile int count;
+    private final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
 
     RemoteIn(Player p) {
         player = p;
@@ -72,15 +74,23 @@ final class RemoteIn implements Receiver.Host {
 
     /** For the menu. */
     String about() {
-        return running != null ? "在手機的投放清單選「" + name() + "」" : problem.isEmpty() ? "準備中…" : problem;
+        Door h = home, t = tailnet;
+        if (h == null && t == null) return problem.isEmpty() ? "準備中…" : problem;
+        return (h == null ? "" : "在手機的投放清單選「" + name() + "」") + (t == null ? "" : (h == null ? "" : "。") + "Tailscale 位址：" + t.typed());
     }
 
     /** For the tests. */
     Receiver receiver() {
-        return running;
+        Door h = home;
+        return h == null ? null : h.receiver;
     }
 
-    /** Follows the network: another address, or none, after changing the Wi-Fi or waking up. */
+    Receiver tailnetReceiver() {
+        Door t = tailnet;
+        return t == null ? null : t.receiver;
+    }
+
+    /** Follows the networks: another address, or none, after changing the Wi-Fi or waking up. */
     private void watch() {
         long last = System.currentTimeMillis();
         while (true) {
@@ -89,19 +99,13 @@ final class RemoteIn implements Receiver.Host {
                 if (closed) break;
                 on = enabled;
             }
-            Lan lan = on ? Lan.find() : null;
             long t = System.currentTimeMillis();
             boolean slept = t - last > LOOK_MS * 4;
             last = t;
-            if (receiver != null && (lan == null || slept || !lan.address().equals(route.address()))) shut();
-            if (receiver == null && lan != null) try {
-                route = lan;
-                receiver = new Receiver(lan, id(), name(), MIMES, this, true, false);
-                running = receiver;
-            } catch (IOException | RuntimeException e) {
-                problem = "這個網路不能接收投放";
-            }
-            else if (lan == null) problem = on ? "這台電腦沒有連上家用網路" : "";
+            Lan lan = on ? Lan.find() : null;
+            problem = on && lan == null ? "這台電腦沒有連上家用網路" : "";
+            home = follow(home, lan, slept, true);
+            tailnet = follow(tailnet, on ? Lan.tailnet() : null, false, false);
             synchronized (lock) {
                 try {
                     if (!closed && enabled == on) lock.wait(LOOK_MS);
@@ -110,13 +114,22 @@ final class RemoteIn implements Receiver.Host {
                 }
             }
         }
-        shut();
+        follow(home, null, false, true);
+        follow(tailnet, null, false, false);
+        home = tailnet = null;
     }
 
-    private void shut() {
-        running = null;
-        if (receiver != null) receiver.close();
-        receiver = null;
+    private Door follow(Door d, Lan lan, boolean anew, boolean announce) {
+        if (d != null && (lan == null || anew || !lan.address().equals(d.route.address()))) {
+            d.receiver.close();
+            d = null;
+        }
+        if (d == null && lan != null) try {
+            d = new Door(lan, announce);
+        } catch (IOException | RuntimeException e) {
+            if (announce) problem = "這個網路不能接收投放";
+        }
+        return d;
     }
 
     void close() {
@@ -124,104 +137,126 @@ final class RemoteIn implements Receiver.Host {
             closed = true;
             lock.notifyAll();
         }
-        Receiver r = running;
-        if (r != null) r.close();                                       // says goodbye
+        for (Door d : new Door[]{home, tailnet}) if (d != null) d.receiver.close();         // says goodbye
         Guest g = now;
         if (g != null) g.close();
     }
 
-    // ------------------------------------------------------------------ what the sender wants
+    // ------------------------------------------------------------------ what the senders want
 
-    @Override
-    public void start(Receiver.Item i) {
-        begin(i, 0);
-    }
+    /** One network that songs come from. Each only hears about the song that was sent through it. */
+    private final class Door implements Receiver.Host {
+        final Route route;
+        final Receiver receiver;
+        private volatile Guest mine;
 
-    private void begin(Receiver.Item i, long fromMs) {
-        Guest old = now;
-        Route r = route;
-        long room = Math.min(MAX_SIZE, dir.getUsableSpace() - KEEP_FREE);
-        Guest g = new Guest(i, new Fetch(r, i.url, new File(dir, ++count + ".tmp"), Math.max(1, room)), r);
-        g.restMs = fromMs;
-        now = g;
-        if (old != null && !old.shown) old.close();                     // else the player does, once it has let go of it
-        SwingUtilities.invokeLater(player::holdForGuest);
-        loader.execute(() -> {
-            try {
-                g.read();
-            } catch (IOException | RuntimeException e) {
-                g.failed = true;
-                g.close();
+        Door(Route route, boolean announce) throws IOException {
+            this.route = route;
+            receiver = new Receiver(route, id(), name(), MIMES, this, announce, false);
+        }
+
+        /** What to type in on the phone. */
+        String typed() {
+            String l = receiver.location();
+            l = l.substring(7, l.lastIndexOf('/'));
+            return l.endsWith(":" + Receiver.PORT) ? l.substring(0, l.indexOf(':')) : l;
+        }
+
+        @Override
+        public void start(Receiver.Item i) {
+            begin(i, 0);
+        }
+
+        private void begin(Receiver.Item i, long fromMs) {
+            Guest old = now;
+            long room = Math.min(MAX_SIZE, dir.getUsableSpace() - KEEP_FREE);
+            Guest g = new Guest(i, new Fetch(route, i.url, new File(dir, count.incrementAndGet() + ".tmp"), Math.max(1, room)), route);
+            g.restMs = fromMs;
+            if (old != null && old != mine && !old.failed && !old.stopped && !old.replaced) {      // the other network's: for its sender, paused
+                old.restMs = old.shown ? player.position() : old.restMs;
+                old.replaced = true;
+            }
+            mine = now = g;
+            if (old != null && !old.shown) old.close();                     // else the player does, once it has let go of it
+            SwingUtilities.invokeLater(player::holdForGuest);
+            loader.execute(() -> {
+                try {
+                    g.read();
+                } catch (IOException | RuntimeException e) {
+                    g.failed = true;
+                    g.close();
+                    return;
+                }
+                SwingUtilities.invokeLater(() -> {
+                    if (now == g) player.startGuest(g);
+                    else g.close();
+                });
+            });
+        }
+
+        @Override
+        public void play() {
+            Guest g = mine;
+            if (g != null && g.replaced) {
+                begin(g.item, g.restMs);
                 return;
             }
             SwingUtilities.invokeLater(() -> {
-                if (now == g) player.startGuest(g);
-                else g.close();
+                if (isMine()) player.play();
             });
-        });
-    }
-
-    @Override
-    public void play() {
-        Guest g = now;
-        if (g != null && g.replaced) {
-            begin(g.item, g.restMs);
-            return;
         }
-        SwingUtilities.invokeLater(() -> {
-            if (mine()) player.play();
-        });
-    }
 
-    @Override
-    public void pause() {
-        SwingUtilities.invokeLater(() -> {
-            if (mine()) player.pause();
-        });
-    }
+        @Override
+        public void pause() {
+            SwingUtilities.invokeLater(() -> {
+                if (isMine()) player.pause();
+            });
+        }
 
-    @Override
-    public void stop() {
-        Guest g = now;
-        now = null;
-        if (g != null && !g.shown) g.close();
-        SwingUtilities.invokeLater(() -> player.stopGuest(g));
-    }
+        @Override
+        public void stop() {
+            Guest g = mine;
+            mine = null;
+            if (now == g) now = null;
+            if (g != null && !g.shown) g.close();
+            SwingUtilities.invokeLater(() -> player.stopGuest(g));
+        }
 
-    @Override
-    public void seek(long ms) {
-        Guest g = now;
-        if (g != null && g.replaced) g.restMs = ms;
-        SwingUtilities.invokeLater(() -> {
-            if (mine()) player.seekTo(ms);
-        });
-    }
+        @Override
+        public void seek(long ms) {
+            Guest g = mine;
+            if (g != null && g.replaced) g.restMs = ms;
+            SwingUtilities.invokeLater(() -> {
+                if (isMine()) player.seekTo(ms);
+            });
+        }
 
-    @Override
-    public int volume() {
-        return Math.round(player.volume() * 100);
-    }
+        @Override
+        public int volume() {
+            return Math.round(player.volume() * 100);
+        }
 
-    @Override
-    public void setVolume(int v) {
-        player.setVolumeNow(v / 100f);
-    }
+        @Override
+        public void setVolume(int v) {
+            player.setVolumeNow(v / 100f);
+        }
 
-    private boolean mine() {
-        return now != null && player.guest() == now;
-    }
+        private boolean isMine() {
+            return mine != null && player.guest() == mine;
+        }
 
-    @Override
-    public Receiver.Status status() {
-        Guest g = now;
-        if (g == null) return new Receiver.Status(Receiver.Status.STOPPED, false, 0, 0);
-        long dur = g.song == null ? 0 : g.song.durationMs;
-        if (g.failed) return new Receiver.Status(Receiver.Status.STOPPED, true, 0, dur);
-        if (!g.shown) return new Receiver.Status(Receiver.Status.LOADING, false, 0, dur);
-        // "stopped" so soon after the start would mean to the sender that it can't be played here, and it would send the next one
-        if (g.replaced) return new Receiver.Status(Receiver.Status.PAUSED, false, g.restMs, dur);
-        if (player.guest() != g || g.stopped) return new Receiver.Status(Receiver.Status.STOPPED, false, 0, dur);
-        return new Receiver.Status(!player.wantsPlaying() ? Receiver.Status.PAUSED : player.sounding() ? Receiver.Status.PLAYING : Receiver.Status.LOADING,
-                false, player.position(), dur);
+        @Override
+        public Receiver.Status status() {
+            Guest g = mine;
+            if (g == null) return new Receiver.Status(Receiver.Status.STOPPED, false, 0, 0);
+            long dur = g.song == null ? 0 : g.song.durationMs;
+            if (g.failed) return new Receiver.Status(Receiver.Status.STOPPED, true, 0, dur);
+            // "stopped" so soon after the start would mean to the sender that it can't be played here, and it would send the next one
+            if (g.replaced) return new Receiver.Status(Receiver.Status.PAUSED, false, g.restMs, dur);
+            if (!g.shown) return new Receiver.Status(Receiver.Status.LOADING, false, 0, dur);
+            if (player.guest() != g || g.stopped) return new Receiver.Status(Receiver.Status.STOPPED, false, 0, dur);
+            return new Receiver.Status(!player.wantsPlaying() ? Receiver.Status.PAUSED : player.sounding() ? Receiver.Status.PLAYING : Receiver.Status.LOADING,
+                    false, player.position(), dur);
+        }
     }
 }

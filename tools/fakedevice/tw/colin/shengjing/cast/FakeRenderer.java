@@ -103,6 +103,11 @@ public final class FakeRenderer implements Route {
         return new URL("http://127.0.0.1:" + http.getAddress().getPort() + "/dev/desc.xml");
     }
 
+    /** To be typed in. */
+    public String typed() {
+        return "127.0.0.1:" + http.getAddress().getPort();
+    }
+
     public Renderer renderer() throws IOException {
         return Renderer.load(this, description(), 1000, 1000);
     }
@@ -202,7 +207,7 @@ public final class FakeRenderer implements Route {
 
     private void answer(HttpExchange x) throws IOException {
         String path = x.getRequestURI().getPath();
-        if (path.equals("/dev/desc.xml")) {
+        if (path.equals("/dev/desc.xml") || path.equals("/device.xml")) {
             send(x, 200, "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device><deviceType>urn:x:device:Box:1</deviceType>"
                     + "<friendlyName>Box</friendlyName><UDN>uuid:box</UDN><deviceList><device><friendlyName>客廳 &amp; 電視</friendlyName><modelName>Fake TV</modelName>"
                     + "<UDN>uuid:fake</UDN><serviceList>" + service("AVTransport", "ctl/avt") + service("RenderingControl", "/rc") + service("ConnectionManager", "/cm")

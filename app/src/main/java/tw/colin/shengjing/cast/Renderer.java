@@ -32,6 +32,11 @@ public final class Renderer {
         this.connection = connection;
     }
 
+    /** Where it is: an address in numbers. */
+    public java.net.InetAddress host() {
+        return LanHttp.literal(transport.control.getHost());
+    }
+
     static Renderer load(Route r, URL location, int connectMs, int readMs) throws IOException {
         LanHttp.Reply a = LanHttp.get(r, location, MAX_DESCRIPTION, connectMs, readMs);
         if (a.code != 200) throw new IOException("description: " + a.code);

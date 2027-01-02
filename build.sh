@@ -9,8 +9,8 @@ cd "$(dirname "$0")"
 
 PKG=tw.colin.shengjing          # never change: it is what lets a new version install over the old one
 APK_NAME=${APK_NAME:-Florics}      # file name only; the name people see is app_name in res/values/strings.xml
-VERSION_CODE=${VERSION_CODE:-11}
-VERSION_NAME=${VERSION_NAME:-1.5.0}
+VERSION_CODE=${VERSION_CODE:-12}
+VERSION_NAME=${VERSION_NAME:-1.6.0}
 MIN_SDK=26
 TARGET_SDK=35
 

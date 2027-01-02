@@ -28,6 +28,7 @@ import tw.colin.shengjing.cast.MediaServer;
 import tw.colin.shengjing.cast.PcmSource;
 import tw.colin.shengjing.cast.Renderer;
 import tw.colin.shengjing.cast.Route;
+import tw.colin.shengjing.cast.Typed;
 import tw.colin.shengjing.meta.AudioFileInfo;
 
 /** The connection to one device, with what Android needs around it: the phone stays awake, and losing the Wi-Fi is noticed. */
@@ -45,15 +46,16 @@ final class Caster {
     Caster(Context c, Renderer r, CastPlayer.Listener l) throws IOException {
         ctx = c.getApplicationContext();
         device = r;
-        Route lan = CastLan.find(ctx);
-        if (lan == null) throw new IOException("no Wi-Fi");
+        Route lan = CastLan.towards(ctx, r.host());
+        if (lan == null) throw new IOException("no way there");
+        boolean far = Typed.tailnet(r.host());
         final Handler main = new Handler(Looper.getMainLooper());
         player = new CastPlayer(lan, r, l, new Executor() {
             @Override
             public void execute(Runnable x) {
                 main.post(x);
             }
-        });
+        }, far);
         player.connect();
         cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
@@ -69,18 +71,20 @@ final class Caster {
         watch = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onLost(Network n) {
-                if (n.equals(lan.network)) player.networkLost("Wi-Fi 中斷了");
+                if (n.equals(lan.network)) player.networkLost(lan.tailnet ? "Tailscale 關掉了" : "Wi-Fi 中斷了");
             }
 
             @Override
             public void onLinkPropertiesChanged(Network n, LinkProperties lp) {
                 // with another address, the device can't reach the song any more
-                if (n.equals(lan.network) && !lan.still(lp)) player.networkLost("Wi-Fi 換了位址");
+                if (n.equals(lan.network) && !lan.still(lp)) player.networkLost(lan.tailnet ? "Tailscale 換了位址" : "Wi-Fi 換了位址");
             }
         };
         try {
-            cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build(), watch);
+            NetworkRequest.Builder b = new NetworkRequest.Builder();
+            if (lan.tailnet) b.addTransportType(NetworkCapabilities.TRANSPORT_VPN).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+            else b.addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET);
+            cm.registerNetworkCallback(b.build(), watch);
         } catch (RuntimeException e) {          // the device not answering any more is noticed anyway
             watch = null;
         }
